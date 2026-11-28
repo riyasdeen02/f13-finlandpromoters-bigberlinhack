@@ -1,0 +1,25 @@
+@import "tailwindcss";
+
+@theme inline {
+  --color-ink: #141414;
+  --color-paper: #f6f5f1;
+  --color-line: #dcdad2;
+  --color-mute: #6b6a65;
+  --color-accent: #ffcf1a;
+  --font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
+}
+
+body {
+  background: var(--color-paper);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+}
+
+:focus-visible {
+  outline: 2px solid var(--color-ink);
+  outline-offset: 2px;
+}
+
+@keyframes sketch {
+  to { stroke-dashoffset: 0; }
+}

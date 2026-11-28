@@ -1,0 +1,66 @@
+# Espresso base
+
+Starting point for our Big Berlin Hack project on F13's Espresso model (words in, one SVG out).
+Next.js 16 + TypeScript + Tailwind. The API key stays on the server.
+
+## Run
+
+```bash
+cp .env.example .env.local   # then paste the key into ESPRESSO_API_KEY
+npm install
+npm run dev                  # http://localhost:3000
+```
+
+The key lasts 48 hours. Get a new one from the F13 page with the same email.
+
+## What is here
+
+| Path | What it does |
+| --- | --- |
+| `lib/espresso/server.ts` | Server-only `draw()`. Calls Espresso, spaces calls to stay under 2 a second, retries 429/502/504, 300 s timeout, caches answers in `.cache/espresso/`, joins duplicate requests. |
+| `app/api/draw/route.ts` | `POST /api/draw` - the only thing the browser talks to. |
+| `lib/espresso/client.ts` | Browser `draw()` and the `useDraw()` hook. |
+| `lib/espresso/svg.ts` | `sanitizeSvg`, `svgToDataUrl`, `downloadSvg`. |
+| `components/SvgView.tsx` | Puts a drawing in the page as real DOM. `onReady` gives the live `<svg>` to style, animate or make clickable. |
+| `components/Playground.tsx` | Test page at `/`: prompt, labels, language, photo fade, download. Replace with the real app. |
+| `lib/espresso/types.ts` | Shared types and the 55 language codes. |
+
+## Use it
+
+In a client component:
+
+```tsx
+const { draw, result, error, loading } = useDraw();
+draw({ request: "the water cycle" });
+draw({ request: "a running shoe", labels: true, language: "ja" });
+draw({ request: "a hot air balloon", photo: true });   // result.photo.dataUrl
+draw({ request: "a red bicycle", fresh: true });        // skip cache, new variant
+```
+
+```tsx
+<SvgView svg={result.svg} onReady={(el) => el.querySelectorAll("path") /* ... */} />
+```
+
+On the server (route handler, server action):
+
+```ts
+import { draw } from "@/lib/espresso/server";
+const { svg } = await draw({ request: "map of Peru" });
+```
+
+Raw HTTP:
+
+```bash
+curl -s localhost:3000/api/draw -H 'Content-Type: application/json' -d '{"request":"a red bicycle"}'
+```
+
+Errors come back as `{ error: { code, message, status } }`. The one to handle in UI is
+`unsupported_request` (422): the words named nothing to draw.
+
+## Good to know
+
+- The words pick the kind of picture: say "bar chart of...", "flowchart of...", "map of..." or you get a drawing.
+- `labels`, `language` work on drawings only; `photo` on drawings and diagrams. Both are best effort.
+- Nothing is remembered between calls. To change a picture, send the whole request again in other words.
+- Drawings can take a while. The cache makes repeat prompts instant, which helps for demos. `ESPRESSO_CACHE=off` turns it off.
+- On a serverless host the disk cache is skipped silently and the rate limiter is per instance.
