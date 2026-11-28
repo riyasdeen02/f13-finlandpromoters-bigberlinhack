@@ -50,19 +50,69 @@ textarea {
   cursor: pointer;
   transform-box: fill-box;
   transform-origin: center;
-  transition: transform 420ms var(--ease-out-expo);
+}
+.stage g[data-key]:hover path {
+  fill: var(--color-accent-hi);
+  transition-duration: 120ms;
 }
 .stage g[data-key] path {
   transition: fill 420ms var(--ease-out-expo);
-}
-.stage g[data-key][data-on] {
-  transform: scale(1.035);
-  transition-duration: 40ms;
 }
 .stage g[data-key][data-on] path {
   fill: var(--color-accent);
   transition-duration: 40ms;
 }
+/* Drawn on top of the instrument: key letters, and a ring and note name for every strike. */
+.stage .overlay {
+  pointer-events: none;
+  font-family: var(--font-sans);
+  font-weight: 500;
+  text-anchor: middle;
+}
+.stage .badge rect {
+  fill: var(--color-ink);
+}
+.stage .badge text {
+  fill: var(--color-paper);
+}
+.stage:not([data-hints]) .badge {
+  display: none;
+}
+.stage .ring {
+  fill: none;
+  stroke: var(--color-ink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: ring 700ms var(--ease-out-expo) forwards;
+}
+.stage .note {
+  fill: var(--color-ink);
+  paint-order: stroke;
+  stroke: var(--color-paper);
+  stroke-width: 4;
+  vector-effect: non-scaling-stroke;
+  animation: note 800ms var(--ease-out-expo) forwards;
+}
+@keyframes ring {
+  from { transform: scale(0.3); opacity: 1; }
+  to { transform: scale(1.6); opacity: 0; }
+}
+@keyframes note {
+  from { transform: translateY(0); opacity: 1; }
+  to { transform: translateY(-9%); opacity: 0; }
+}
+
+/* Follow-along: the key to press next. */
+.stage g[data-key][data-next] path {
+  fill: var(--color-accent);
+  animation: next-key 900ms ease-in-out infinite alternate;
+}
+@keyframes next-key {
+  to { fill: var(--color-ink); }
+}
+
 /* Thin parts such as strings get a wider invisible area to hit. */
 .stage g[data-key] path {
   pointer-events: all;
@@ -75,11 +125,10 @@ textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stage g[data-key],
   .stage g[data-key] path {
     transition-duration: 1ms;
   }
-  .stage g[data-key][data-on] {
-    transform: none;
+  .stage g[data-key][data-next] path {
+    animation: none;
   }
 }

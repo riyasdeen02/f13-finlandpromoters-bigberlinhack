@@ -1,19 +1,29 @@
 "use client";
 import type { Engine } from "./engine";
-import { mtof, scaleNotes } from "./notes";
+import { mtof, noteName, scaleNotes } from "./notes";
 import { samplePitch } from "./pitch";
 import type { Design, Tune, Voice } from "./types";
 
 /** One playable piece of the drawing. */
 export interface Key {
+  /** The largest piece; `els` holds every piece that belongs to this key. */
   el: SVGGElement;
+  els: SVGGElement[];
   part: string;
   kind: Voice["kind"];
   /** Note for pitched keys. */
   midi: number;
   /** Speed for percussion: big parts sound lower. */
   rate: number;
+  /** Centre and top of the piece, in drawing units. */
+  cx: number;
+  cy: number;
+  top: number;
 }
+
+export const MELODY_KEYS = "asdfghjkl;'";
+export const BEAT_KEYS = "zxcvbnm";
+const NS = "http://www.w3.org/2000/svg";
 
 interface Running {
   voice: Voice;
@@ -25,6 +35,62 @@ interface Running {
   shift: number;
 }
 
+interface Piece {
+  el: SVGGElement;
+  els: SVGGElement[];
+  box: DOMRect;
+}
+
+/**
+ * One real part is often drawn as several pieces laid end to end (a kalimba tine in three bits).
+ * Join pieces that continue each other along their length, but never neighbours side by side.
+ */
+function joinPieces(els: SVGGElement[], gap: number): Piece[] {
+  const boxes = els.map((el) => el.getBBox());
+  const group = els.map((_, i) => i);
+  const find = (i: number): number => (group[i] === i ? i : (group[i] = find(group[i])));
+  const overlap = (a0: number, a1: number, b0: number, b1: number) =>
+    (Math.min(a1, b1) - Math.max(a0, b0)) / Math.max(1e-6, Math.min(a1 - a0, b1 - b0));
+  for (let i = 0; i < els.length; i++) {
+    for (let j = i + 1; j < els.length; j++) {
+      const a = boxes[i];
+      const b = boxes[j];
+      const tall = a.height >= a.width && b.height >= b.width;
+      const flat = a.width > a.height && b.width > b.height;
+      const stacked =
+        tall &&
+        overlap(a.x, a.x + a.width, b.x, b.x + b.width) > 0.6 &&
+        Math.max(a.y, b.y) - Math.min(a.y + a.height, b.y + b.height) < gap;
+      const inLine =
+        flat &&
+        overlap(a.y, a.y + a.height, b.y, b.y + b.height) > 0.6 &&
+        Math.max(a.x, b.x) - Math.min(a.x + a.width, b.x + b.width) < gap;
+      if (stacked || inLine) group[find(i)] = find(j);
+    }
+  }
+  const out = new Map<number, Piece>();
+  els.forEach((el, i) => {
+    const root = find(i);
+    const box = boxes[i];
+    const have = out.get(root);
+    if (!have) {
+      out.set(root, { el, els: [el], box: new DOMRect(box.x, box.y, box.width, box.height) });
+      return;
+    }
+    if (box.width * box.height > have.el.getBBox().width * have.el.getBBox().height) have.el = el;
+    have.els.push(el);
+    const x = Math.min(have.box.x, box.x);
+    const y = Math.min(have.box.y, box.y);
+    have.box = new DOMRect(
+      x,
+      y,
+      Math.max(have.box.x + have.box.width, box.x + box.width) - x,
+      Math.max(have.box.y + have.box.height, box.y + box.height) - y,
+    );
+  });
+  return [...out.values()];
+}
+
 const median = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)] ?? 0;
 
 /** A drawing wired up as an instrument. */
@@ -34,33 +100,102 @@ export class Instrument {
   private byEl = new Map<Element, Key>();
   melody: Key[] = [];
   beats: Key[] = [];
+  /** Which computer key plays which piece. */
+  byLetter = new Map<string, Key>();
+  private overlay: SVGGElement;
+  private unit: number;
+  private calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   constructor(
     private engine: Engine,
     svg: SVGSVGElement,
     design: Design,
   ) {
+    this.unit = (svg.viewBox.baseVal.width || 1000) / 100;
+    this.overlay = document.createElementNS(NS, "g");
+    this.overlay.setAttribute("class", "overlay");
     for (const voice of design.voices) {
       const els = [...svg.querySelectorAll<SVGGElement>("g[data-part]")].filter(
         (el) => el.dataset.part === voice.part,
       );
       if (els.length === 0) continue;
-      const boxes = els.map((el) => ({ el, box: el.getBBox() }));
+      const boxes = joinPieces(els, this.unit * 0.6);
       const keys =
         voice.kind === "pitched" ? this.pitchedKeys(voice, boxes) : this.hitKeys(voice, boxes);
       for (const key of keys) {
-        key.el.dataset.key = key.kind;
-        this.byEl.set(key.el, key);
+        for (const el of key.els) {
+          el.dataset.key = key.kind;
+          this.byEl.set(el, key);
+        }
       }
       const centre = median(keys.map((k) => k.midi));
       this.voices.set(voice.part, { voice, keys, base: mtof(centre), shift: 0 });
       if (voice.kind === "pitched") this.melody = keys;
       else this.beats.push(keys[0]);
     }
+
+    // Home row plays the melody (spread evenly if there are more pieces than letters), bottom row the beats.
+    const span = Math.min(MELODY_KEYS.length, this.melody.length);
+    for (let i = 0; i < span; i++) {
+      const index = span === 1 ? 0 : Math.round((i * (this.melody.length - 1)) / (span - 1));
+      this.byLetter.set(MELODY_KEYS[i], this.melody[index]);
+    }
+    this.beats.slice(0, BEAT_KEYS.length).forEach((key, i) => this.byLetter.set(BEAT_KEYS[i], key));
+
+    // Small letter badges on the drawing show which key plays what.
+    for (const [letter, key] of this.byLetter) {
+      const badge = document.createElementNS(NS, "g");
+      badge.setAttribute("class", "badge");
+      badge.setAttribute("transform", `translate(${key.cx} ${key.kind === "pitched" ? key.top - this.unit * 1.9 : key.cy})`);
+      const dot = document.createElementNS(NS, "rect");
+      const r = this.unit * 1.3;
+      dot.setAttribute("x", String(-r));
+      dot.setAttribute("y", String(-r));
+      dot.setAttribute("width", String(r * 2));
+      dot.setAttribute("height", String(r * 2));
+      const label = document.createElementNS(NS, "text");
+      label.textContent = letter.toUpperCase();
+      label.setAttribute("font-size", String(this.unit * 1.6));
+      label.setAttribute("dy", "0.36em");
+      badge.append(dot, label);
+      this.overlay.append(badge);
+      key.el.dataset.letter = letter;
+    }
+    svg.append(this.overlay);
+  }
+
+  private mark(key: Key, text: string) {
+    if (this.calm) return;
+    const ring = document.createElementNS(NS, "circle");
+    ring.setAttribute("class", "ring");
+    ring.setAttribute("cx", String(key.cx));
+    ring.setAttribute("cy", String(key.cy));
+    ring.setAttribute("r", String(this.unit * 3.2));
+    const note = document.createElementNS(NS, "text");
+    note.setAttribute("class", "note");
+    note.setAttribute("x", String(key.cx));
+    note.setAttribute("y", String(key.cy));
+    note.setAttribute("font-size", String(this.unit * 2.6));
+    note.textContent = text;
+    this.overlay.append(ring, note);
+    setTimeout(() => {
+      ring.remove();
+      note.remove();
+    }, 800);
+    for (const el of key.els) el.animate(
+      [
+        { transform: "scale(1.05)" },
+        { transform: `translateX(${this.unit * 0.22}px)`, offset: 0.25 },
+        { transform: `translateX(${-this.unit * 0.16}px)`, offset: 0.5 },
+        { transform: `translateX(${this.unit * 0.08}px)`, offset: 0.75 },
+        { transform: "none" },
+      ],
+      { duration: 460, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
+    );
   }
 
   /** Long or large parts sound low, like real strings, bars and pipes. Equal parts go left to right. */
-  private pitchedKeys(voice: Voice, boxes: { el: SVGGElement; box: DOMRect }[]): Key[] {
+  private pitchedKeys(voice: Voice, boxes: Piece[]): Key[] {
     const length = (b: DOMRect) => Math.max(b.width, b.height);
     const lengths = boxes.map((b) => length(b.box));
     const longest = Math.max(...lengths);
@@ -76,20 +211,34 @@ export class Instrument {
           : b.box.y + b.box.height / 2 - (a.box.y + a.box.height / 2),
     );
     const notes = scaleNotes(sorted.length);
-    return sorted.map(({ el }, i) => ({ el, part: voice.part, kind: "pitched", midi: notes[i], rate: 1 }));
+    return sorted.map(({ el, els, box }, i) => ({
+      el,
+      els,
+      part: voice.part,
+      kind: "pitched",
+      midi: notes[i],
+      rate: 1,
+      cx: box.x + box.width / 2,
+      cy: box.y + box.height / 2,
+      top: box.y,
+    }));
   }
 
-  private hitKeys(voice: Voice, boxes: { el: SVGGElement; box: DOMRect }[]): Key[] {
+  private hitKeys(voice: Voice, boxes: Piece[]): Key[] {
     const area = (b: DOMRect) => Math.max(1, b.width * b.height);
     const mid = median(boxes.map((b) => area(b.box)));
     return boxes
       .sort((a, b) => area(b.box) - area(a.box))
-      .map(({ el, box }) => ({
+      .map(({ el, els, box }) => ({
         el,
+        els,
         part: voice.part,
         kind: "hit",
         midi: 60,
         rate: Math.min(1.3, Math.max(0.78, (mid / area(box)) ** 0.15)),
+        cx: box.x + box.width / 2,
+        cy: box.y + box.height / 2,
+        top: box.y,
       }));
   }
 
@@ -139,11 +288,12 @@ export class Instrument {
       this.engine.sample(running.buffer, key.rate * (0.97 + Math.random() * 0.06), 0.9);
     } else this.engine.thump(1 / key.rate);
 
-    key.el.setAttribute("data-on", "");
+    this.mark(key, key.kind === "pitched" ? noteName(midi ?? key.midi) : key.part);
+    for (const el of key.els) el.setAttribute("data-on", "");
     clearTimeout(this.off.get(key.el));
     this.off.set(
       key.el,
-      setTimeout(() => key.el.removeAttribute("data-on"), 130),
+      setTimeout(() => key.els.forEach((el) => el.removeAttribute("data-on")), 130),
     );
   }
 
@@ -154,12 +304,25 @@ export class Instrument {
     return 12 * Math.round((median(this.melody.map((k) => k.midi)) - median(pitches)) / 12);
   }
 
-  /** Play one note of a tune on the nearest key, at its exact pitch. */
-  playNote(midi: number) {
+  /** The melody key closest to a note. */
+  nearest(midi: number): Key | undefined {
     let best = this.melody[0];
     for (const key of this.melody) {
       if (Math.abs(key.midi - midi) < Math.abs(best.midi - midi)) best = key;
     }
-    if (best) this.strike(best, midi);
+    return best;
+  }
+
+  /** Play one note of a tune on the nearest key, at its exact pitch. */
+  playNote(midi: number) {
+    const key = this.nearest(midi);
+    if (key) this.strike(key, midi);
+  }
+
+  /** Mark the note to press next, for follow-along. Every piece that plays it lights. Pass nothing to clear. */
+  point(key?: Key) {
+    for (const k of this.melody) {
+      for (const el of k.els) el.toggleAttribute("data-next", !!key && k.midi === key.midi);
+    }
   }
 }

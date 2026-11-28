@@ -4,10 +4,19 @@ Name any object. F13's Espresso model draws it as vector art in named parts, Gem
 
 Built for the Big Berlin Hack. Next.js 16, TypeScript, Tailwind 4.
 
-## What you can do
+## The four tabs
 
-- **Draw anything**: a harp, a bicycle, a row of bottles, a dragon.
-- **Play it**: tap a part, or press and sweep across several. On a keyboard, the home row (`A S D F ...`) plays the melody part and the bottom row (`Z X C ...`) plays the beats.
+| Tab | What it is |
+| --- | --- |
+| **Play Anything** (`/`) | Type any object and play it. |
+| **Instruments** (`/instruments`) | The same stage, starting from real instruments: harp, kalimba, drum kit, piano keys, pan flute, guitar, trumpet. |
+| **Create** (`/create`) | Tune first. Type notes, describe a tune or hum, then choose what performs it. If nothing is drawn yet, pressing Play draws the performer and starts when its sound is ready. |
+| **Learn** (`/learn`) | Follow the lights: pick a song, the part to press next lights up and waits for you. Below it, ask Espresso for any music diagram. |
+
+## What you can do on the stage
+
+- **Play it**: tap a part, or press and sweep across several. Every strike lights the part, shakes it, and shows a ring and the note name.
+- **Keyboard**: the home row (`A S D F ...`) plays the melody part and the bottom row (`Z X C ...`) the beats. Letter badges on the drawing and the key strip under it show which key plays what; "Show keys" hides the badges.
 - **Let it play a tune**: type notes (`C E G_ - A`), describe one ("a sleepy lullaby"), or hum into the microphone.
 - **Watch it turn real**: the louder and longer you play, the more the drawing fades into its photo.
 

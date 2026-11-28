@@ -1,16 +1,47 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
+import { Nav } from "@/components/Nav";
 import { SvgView } from "@/components/SvgView";
 import { draw } from "@/lib/espresso/client";
 import { Engine } from "@/lib/music/engine";
-import { Instrument } from "@/lib/music/instrument";
+import { BEAT_KEYS, Instrument, MELODY_KEYS, type Key } from "@/lib/music/instrument";
 import { framesToTune, ftom, noteName, parseNotes } from "@/lib/music/notes";
 import { detectPitch } from "@/lib/music/pitch";
 import type { Design, Tune } from "@/lib/music/types";
 
-const IDEAS = ["a harp", "a red bicycle", "a kalimba", "a row of eight glass bottles", "a dragon breathing fire", "a drum kit"];
-const MELODY_KEYS = "asdfghjkl;'";
-const BEAT_KEYS = "zxcvbnm";
+export type Mode = "play" | "instruments" | "create" | "learn";
+
+const MODES: Record<Mode, { label: string; placeholder: string; ideas: string[] }> = {
+  play: {
+    label: "What do you want to play?",
+    placeholder: "a red bicycle",
+    ideas: ["a red bicycle", "a row of eight glass bottles", "a dragon breathing fire", "an espresso machine", "a hot air balloon"],
+  },
+  instruments: {
+    label: "Pick an instrument, or name one",
+    placeholder: "a harp",
+    ideas: ["a harp", "a kalimba", "a drum kit", "a piano keyboard with one octave of keys", "a pan flute", "an acoustic guitar", "a trumpet"],
+  },
+  create: {
+    label: "Played by",
+    placeholder: "a harp",
+    ideas: ["a harp", "a kalimba", "a red bicycle", "a row of eight glass bottles", "a dragon breathing fire"],
+  },
+  learn: {
+    label: "Learn a song on",
+    placeholder: "a kalimba",
+    ideas: ["a kalimba", "a harp", "a piano keyboard with one octave of keys", "a pan flute"],
+  },
+};
+
+const SONGS = [
+  { name: "Twinkle, Twinkle", notes: "C C G G A A G_ F F E E D D C_" },
+  { name: "Ode to Joy", notes: "E E F G G F E D C C D E E_ D D_" },
+  { name: "Mary Had a Little Lamb", notes: "E D C D E E E_ D D D_ E G G_" },
+  { name: "Frère Jacques", notes: "C D E C C D E C E F G_ E F G_" },
+];
+
+const DIAGRAMS = ["the circle of fifths", "notes on a piano keyboard, labelled", "how a guitar makes sound", "the parts of a violin, labelled"];
 const HUM_SECONDS = 8;
 
 type Stage = "idle" | "drawing" | "tuning" | "ready" | "failed";
@@ -23,7 +54,8 @@ interface Row {
   state: SoundState;
 }
 
-export function Player() {
+export function Player({ mode = "play" }: { mode?: Mode }) {
+  const config = MODES[mode];
   const [text, setText] = useState("");
   const [object, setObject] = useState("");
   const [stage, setStage] = useState<Stage>("idle");
@@ -34,11 +66,21 @@ export function Player() {
   const [photo, setPhoto] = useState("");
   const [real, setReal] = useState(true);
   const [view, setView] = useState("0 0 1 1");
+  const [hints, setHints] = useState(true);
+  const [pressed, setPressed] = useState("");
+  const [letters, setLetters] = useState<{ letter: string; label: string }[]>([]);
   const [tuneText, setTuneText] = useState("C E G E C E G_ A G E C_");
   const [tune, setTune] = useState<Tune | null>(null);
   const [at, setAt] = useState(-1);
   const [busy, setBusy] = useState<"" | "fetching" | "playing" | "listening">("");
   const [tuneNote, setTuneNote] = useState("");
+  const [follow, setFollow] = useState<{ name: string; at: number; total: number } | null>(null);
+  const [diagram, setDiagram] = useState<{ ask: string; svg: string; busy: boolean; problem: string }>({ ask: "", svg: "", busy: false, problem: "" });
+
+  const pending = useRef<Tune | null>(null);
+  const performRef = useRef<(song: Tune) => void>(() => {});
+  const lesson = useRef<{ notes: number[]; at: number; name: string } | null>(null);
+  const userHit = useRef<(key: Key) => void>(() => {});
 
   const engine = useRef<Engine | null>(null);
   const instrument = useRef<Instrument | null>(null);
@@ -67,6 +109,8 @@ export function Player() {
     getEngine().wake();
     (document.activeElement as HTMLElement | null)?.blur?.(); // so the keyboard plays, not types
     instrument.current = null;
+    lesson.current = null;
+    setFollow(null);
     objectRef.current = request;
     setText(request);
     setObject(request);
@@ -127,25 +171,37 @@ export function Player() {
 
     const made = new Instrument(engine.current ?? new Engine(), el, design);
     instrument.current = made;
+    setLetters(
+      [...made.byLetter].map(([letter, key]) => ({
+        letter,
+        label: key.kind === "pitched" ? noteName(key.midi) : key.part,
+      })),
+    );
     setTagline(design.tagline.charAt(0).toUpperCase() + design.tagline.slice(1));
     setRows(
       design.voices.map((v) => ({
         part: v.part,
         kind: v.kind,
-        count: counts.get(v.part) ?? 0,
+        count: v.kind === "pitched" ? made.melody.length : (counts.get(v.part) ?? 0),
         state: design.samples ? "waiting" : "synth",
       })),
     );
     setStage("ready");
 
+    const startPending = () => {
+      const song = pending.current;
+      pending.current = null;
+      if (song && run.current === id) performRef.current(song);
+    };
     if (design.samples) {
       for (const v of design.voices) {
         made.loadSound(v.part).then((ok) => {
           if (run.current !== id) return;
           setRows((list) => list.map((r) => (r.part === v.part ? { ...r, state: ok ? "ready" : "synth" } : r)));
+          if (v.kind === "pitched") startPending(); // a waiting tune starts once the melody has its real sound
         });
       }
-    }
+    } else startPending();
 
     // Press, or press and sweep across parts, to play.
     let down = false;
@@ -155,6 +211,7 @@ export function Player() {
       if (!key || key.el === last) return;
       last = key.el;
       made.strike(key);
+      userHit.current(key);
     };
     el.addEventListener("pointerdown", (e) => {
       down = true;
@@ -179,21 +236,19 @@ export function Player() {
       const made = instrument.current;
       const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea");
       if (!made || typing || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      const k = e.key.toLowerCase();
-      const m = MELODY_KEYS.indexOf(k);
-      if (m >= 0 && made.melody.length) {
-        const span = Math.min(MELODY_KEYS.length, made.melody.length);
-        if (m < span) {
-          const index = span === 1 ? 0 : Math.round((m * (made.melody.length - 1)) / (span - 1));
-          made.strike(made.melody[index]);
-        }
-        return;
-      }
-      const b = BEAT_KEYS.indexOf(k);
-      if (b >= 0 && made.beats[b]) made.strike(made.beats[b]);
+      const key = made.byLetter.get(e.key.toLowerCase());
+      if (!key) return;
+      made.strike(key);
+      userHit.current(key);
+      setPressed(e.key.toLowerCase());
     };
+    const onUp = () => setPressed("");
     window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
+    window.addEventListener("keyup", onUp);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", onUp);
+    };
   }, []);
 
   // The louder it gets, the more real it looks: sound fades the photo in over the drawing.
@@ -225,7 +280,15 @@ export function Player() {
 
   const perform = (song: Tune) => {
     const made = instrument.current;
-    if (!made || made.melody.length === 0) return;
+    if (!made || made.melody.length === 0) {
+      // Nothing to play it on yet: draw the performer, then start.
+      pending.current = song;
+      setTune(song);
+      setBusy("");
+      if (stage !== "drawing" && stage !== "tuning") make(text.trim() || config.placeholder);
+      return;
+    }
+    endLesson();
     stopTune();
     getEngine().wake();
     setTune(song);
@@ -243,6 +306,55 @@ export function Player() {
       timer.current = setTimeout(() => step(i + 1), beats * beat);
     };
     step(0);
+  };
+
+  const endLesson = () => {
+    lesson.current = null;
+    instrument.current?.point();
+    setFollow(null);
+  };
+
+  /** Follow-along: light the next key and wait for it to be pressed. */
+  const startLesson = (song: { name: string; notes: string }) => {
+    const made = instrument.current;
+    const parsed = parseNotes(song.notes);
+    if (!made || !parsed || made.melody.length === 0) return;
+    stopTune();
+    const shift = made.fit(parsed);
+    const notes = parsed.notes.map((n) => n[0]).filter((n): n is number => n !== null).map((n) => n + shift);
+    lesson.current = { notes, at: 0, name: song.name };
+    made.point(made.nearest(notes[0]));
+    setFollow({ name: song.name, at: 0, total: notes.length });
+  };
+
+  useEffect(() => {
+    performRef.current = perform;
+    userHit.current = (key) => {
+      const now = lesson.current;
+      const made = instrument.current;
+      if (!now || !made || key.kind !== "pitched" || made.nearest(now.notes[now.at])?.midi !== key.midi) return;
+      now.at++;
+      if (now.at >= now.notes.length) {
+        lesson.current = null;
+        made.point();
+        setFollow({ name: now.name, at: now.notes.length, total: now.notes.length });
+      } else {
+        made.point(made.nearest(now.notes[now.at]));
+        setFollow({ name: now.name, at: now.at, total: now.notes.length });
+      }
+    };
+  });
+
+  const askDiagram = async (ask: string) => {
+    const request = ask.trim();
+    if (!request) return;
+    setDiagram({ ask: request, svg: "", busy: true, problem: "" });
+    try {
+      const out = await draw({ request });
+      setDiagram({ ask: request, svg: out.svg, busy: false, problem: "" });
+    } catch (e) {
+      setDiagram({ ask: request, svg: "", busy: false, problem: e instanceof Error ? e.message : "That could not be drawn." });
+    }
   };
 
   const playTyped = async () => {
@@ -326,12 +438,211 @@ export function Player() {
 
   const beatIndex = (part: string) => rows.filter((r) => r.kind === "hit").findIndex((r) => r.part === part);
 
+  const lessonPanel = (
+    <section aria-labelledby="learn-h">
+      <h2 id="learn-h" className="text-sm font-medium">
+        Follow the lights
+      </h2>
+      <ul className="mt-2 border-t border-line">
+        {SONGS.map((song) => (
+          <li key={song.name} className="border-b border-line">
+            <button
+              type="button"
+              onClick={() => startLesson(song)}
+              aria-pressed={follow?.name === song.name && follow.at < follow.total}
+              className="flex w-full items-baseline justify-between gap-3 py-2.5 text-left hover:bg-mist aria-pressed:bg-mist"
+            >
+              <span className="font-medium">{song.name}</span>
+              <span className="text-sm tabular-nums text-mute">
+                {follow?.name === song.name ? `${follow.at} of ${follow.total}` : "Start"}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+      <p aria-live="polite" className="mt-2 min-h-6 text-sm text-mute">
+        {!follow
+          ? "Pick a song. The part to press next lights up and waits for you."
+          : follow.at >= follow.total
+            ? `That was ${follow.name}. Pick another, or play it again.`
+            : "Press the lit part."}
+      </p>
+      {follow && follow.at < follow.total && (
+        <button type="button" onClick={endLesson} className="mt-1 border border-ink px-4 py-2 text-sm font-medium hover:bg-fog">
+          Stop following
+        </button>
+      )}
+    </section>
+  );
+
+  const diagramPanel = (
+    <section aria-labelledby="diagram-h" className="mt-12 border-t border-line pt-8">
+      <h2 id="diagram-h" className="text-sm font-medium">
+        Ask for a music diagram
+      </h2>
+      <form
+        className="mt-2 flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          askDiagram(diagram.ask);
+        }}
+      >
+        <label htmlFor="diagram" className="sr-only">
+          What the diagram should show
+        </label>
+        <input
+          id="diagram"
+          value={diagram.ask}
+          onChange={(e) => setDiagram((d) => ({ ...d, ask: e.target.value }))}
+          placeholder="the circle of fifths"
+          autoComplete="off"
+          className="h-11 min-w-0 flex-1 border border-line px-3 text-base placeholder:text-mute focus:border-ink focus:outline-none"
+        />
+        <button
+          type="submit"
+          disabled={diagram.busy || !diagram.ask.trim()}
+          className="h-11 shrink-0 bg-ink px-5 font-medium text-paper hover:bg-coal active:translate-y-px disabled:bg-fog disabled:text-mute"
+        >
+          {diagram.busy ? "Drawing" : "Draw"}
+        </button>
+      </form>
+      <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-mute">
+        {DIAGRAMS.map((ask) => (
+          <li key={ask}>
+            <button
+              type="button"
+              onClick={() => askDiagram(ask)}
+              className="underline decoration-line underline-offset-4 hover:text-ink hover:decoration-ink"
+            >
+              {ask}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {diagram.problem && (
+        <p role="alert" className="mt-4 text-sm text-bad">
+          {diagram.problem} Ask for something a textbook would draw.
+        </p>
+      )}
+      {diagram.svg && (
+        <div className="mt-5 border border-line">
+          <SvgView svg={diagram.svg} className="aspect-[3/2] w-full p-[4%]" />
+        </div>
+      )}
+    </section>
+  );
+
+  const partsPanel = (
+    <section aria-labelledby="parts-h">
+      <h2 id="parts-h" className="text-sm font-medium">
+        Parts you can play
+      </h2>
+      <ul className="mt-2 border-t border-line">
+        {rows.map((row) => {
+          const hint =
+            row.kind === "pitched"
+              ? `keys ${letters.filter((l) => MELODY_KEYS.includes(l.letter)).map((l) => l.letter.toUpperCase()).join(" ")}`
+              : beatIndex(row.part) >= 0 && beatIndex(row.part) < BEAT_KEYS.length
+                ? `key ${BEAT_KEYS[beatIndex(row.part)].toUpperCase()}`
+                : "";
+          return (
+            <li key={row.part} className="border-b border-line">
+              <button
+                type="button"
+                onClick={() => {
+                  const key = instrument.current?.firstKey(row.part);
+                  if (key) instrument.current?.strike(key);
+                }}
+                className="flex w-full items-baseline gap-3 py-2.5 text-left hover:bg-mist"
+              >
+                <span className="font-medium">{row.part}</span>
+                <span className="text-sm text-mute">
+                  {row.kind === "pitched" ? "melody" : "beat"}
+                  {row.count > 1 ? ` · ${row.count}` : ""}
+                </span>
+                <span className="ml-auto hidden text-sm text-mute sm:inline">{hint}</span>
+                <span className="w-20 text-right text-sm text-mute">
+                  {row.state === "waiting" ? "sound…" : row.state === "synth" ? "synth" : "ready"}
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+      <p className="mt-2 text-sm text-mute">Tap a part, or press and sweep across several.</p>
+    </section>
+
+  );
+
+  const tunePanel = (
+    <section aria-labelledby="tune-h">
+      <h2 id="tune-h" className="text-sm font-medium">
+        {mode === "create" ? "What should it play?" : "Let it play a tune"}
+      </h2>
+      <form
+        className="mt-2 flex flex-col gap-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (busy === "playing") stopTune();
+          else playTyped();
+        }}
+      >
+        <label htmlFor="tune" className="sr-only">
+          Notes or a description of a tune
+        </label>
+        <textarea
+          id="tune"
+          rows={2}
+          value={tuneText}
+          onChange={(e) => setTuneText(e.target.value)}
+          spellCheck={false}
+          className="w-full resize-none border border-line bg-paper p-3 text-base focus:border-ink focus:outline-none"
+        />
+        <p className="-mt-1 text-sm text-mute">
+          Type notes (C E G, a dash for a rest), or describe one: a sleepy lullaby.
+        </p>
+        <div className="flex gap-2">
+          <button
+            type="submit"
+            disabled={busy === "fetching" || busy === "listening"}
+            className="flex h-11 items-center gap-2 bg-ink px-5 font-medium text-paper hover:bg-coal active:translate-y-px disabled:bg-fog disabled:text-mute"
+          >
+            <Icon name={busy === "playing" ? "stop" : "play"} />
+            {busy === "playing" ? "Stop" : busy === "fetching" ? "Writing it" : "Play"}
+          </button>
+          <button
+            type="button"
+            onClick={hum}
+            disabled={busy === "fetching"}
+            aria-pressed={busy === "listening"}
+            className="flex h-11 items-center gap-2 border border-ink px-5 font-medium hover:bg-fog active:translate-y-px aria-pressed:bg-accent"
+          >
+            <Icon name="mic" />
+            {busy === "listening" ? "Stop listening" : "Hum a tune"}
+          </button>
+        </div>
+      </form>
+      <p aria-live="polite" className="mt-3 min-h-6 text-sm">
+        {tuneNote && <span className="text-bad">{tuneNote}</span>}
+        {busy === "listening" && <span className="text-mute">Listening for up to {HUM_SECONDS} seconds. Hold each note.</span>}
+        {!tuneNote && busy !== "listening" && tune && (
+          <span className="flex flex-wrap gap-x-1.5 gap-y-1 tabular-nums">
+            {tune.notes.map(([midi], i) => (
+              <span key={i} className={i === at ? "bg-accent px-1 font-medium" : "px-1 text-mute"}>
+                {midi === null ? "–" : noteName(midi)}
+              </span>
+            ))}
+          </span>
+        )}
+      </p>
+    </section>
+  );
+
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-5 pb-10 md:px-10">
-      <header className="flex items-baseline justify-between gap-4 border-b border-line py-4 text-sm">
-        <span className="font-medium">Play Anything</span>
-        <span className="text-mute">Drawn by F13 Espresso</span>
-      </header>
+      <Nav />
+
+      {mode === "create" && <div className="mt-6 md:mt-9">{tunePanel}</div>}
 
       <form
         className="mt-6 flex items-end gap-3 md:mt-9"
@@ -342,16 +653,16 @@ export function Player() {
       >
         <div className="min-w-0 flex-1">
           <label htmlFor="object" className="text-sm text-mute">
-            What do you want to play?
+            {config.label}
           </label>
           <input
             id="object"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder="a harp"
+            placeholder={config.placeholder}
             autoComplete="off"
             spellCheck={false}
-            className="mt-1 w-full border-b border-ink bg-transparent pb-2 text-3xl font-medium tracking-[-0.03em] placeholder:text-ash focus:outline-none md:text-5xl"
+            className={`mt-1 w-full border-b border-ink bg-transparent pb-2 font-medium tracking-[-0.03em] placeholder:text-ash focus:outline-none ${mode === "create" ? "text-2xl md:text-3xl" : "text-3xl md:text-5xl"}`}
           />
         </div>
         <button
@@ -364,7 +675,7 @@ export function Player() {
       </form>
 
       <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-mute">
-        {IDEAS.map((idea) => (
+        {config.ideas.map((idea) => (
           <li key={idea}>
             <button
               type="button"
@@ -379,7 +690,11 @@ export function Player() {
 
       <section className="relative mt-6 border border-line" aria-label="Instrument">
         <div className="relative aspect-[4/3] w-full touch-none select-none sm:aspect-auto sm:h-[min(54vh,34rem)]">
-          {svg && <SvgView svg={svg} className="stage absolute inset-0 p-[5%]" onReady={onReady} />}
+          {svg && (
+            <div className="stage absolute inset-0" data-hints={hints ? "" : undefined}>
+              <SvgView svg={svg} className="absolute inset-0 p-[5%]" onReady={onReady} />
+            </div>
+          )}
           {photo && (
             <svg
               viewBox={view}
@@ -428,6 +743,12 @@ export function Player() {
         <p aria-live="polite" className={stage === "ready" && !rows.some((r) => r.state === "waiting") ? "font-medium" : "text-mute"}>
           {status}
         </p>
+        {stage === "ready" && (
+          <label className="ml-auto flex cursor-pointer items-center gap-2 text-mute">
+            <input type="checkbox" checked={hints} onChange={(e) => setHints(e.target.checked)} className="size-4 accent-ink" />
+            Show keys
+          </label>
+        )}
         {photo && stage === "ready" && (
           <label className="flex cursor-pointer items-center gap-2 text-mute">
             <input type="checkbox" checked={real} onChange={(e) => setReal(e.target.checked)} className="size-4 accent-ink" />
@@ -436,110 +757,37 @@ export function Player() {
         )}
       </div>
 
+      {stage === "ready" && letters.length > 0 && (
+        <ul aria-label="Keyboard" className="mt-4 flex flex-wrap gap-1">
+          {letters.map(({ letter, label }) => (
+            <li key={letter}>
+              <button
+                type="button"
+                onPointerDown={() => {
+                  const key = instrument.current?.byLetter.get(letter);
+                  if (!key) return;
+                  instrument.current?.strike(key);
+                  userHit.current(key);
+                }}
+                title={label}
+                className={`flex h-12 min-w-11 flex-col items-center justify-center border px-2 leading-none select-none active:bg-accent ${pressed === letter ? "border-ink bg-accent" : "border-line hover:border-ink"}`}
+              >
+                <span className="font-medium">{letter.toUpperCase()}</span>
+                <span className="mt-1 max-w-16 truncate text-[11px] text-mute">{label}</span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {stage === "ready" && (
         <div className="mt-8 grid gap-10 md:grid-cols-2 md:gap-14">
-          <section aria-labelledby="parts-h">
-            <h2 id="parts-h" className="text-sm font-medium">
-              Parts you can play
-            </h2>
-            <ul className="mt-2 border-t border-line">
-              {rows.map((row) => {
-                const hint =
-                  row.kind === "pitched"
-                    ? `keys ${MELODY_KEYS.slice(0, Math.min(MELODY_KEYS.length, row.count)).toUpperCase().split("").join(" ")}`
-                    : beatIndex(row.part) < BEAT_KEYS.length
-                      ? `key ${BEAT_KEYS[beatIndex(row.part)].toUpperCase()}`
-                      : "";
-                return (
-                  <li key={row.part} className="border-b border-line">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const key = instrument.current?.firstKey(row.part);
-                        if (key) instrument.current?.strike(key);
-                      }}
-                      className="flex w-full items-baseline gap-3 py-2.5 text-left hover:bg-mist"
-                    >
-                      <span className="font-medium">{row.part}</span>
-                      <span className="text-sm text-mute">
-                        {row.kind === "pitched" ? "melody" : "beat"}
-                        {row.count > 1 ? ` · ${row.count}` : ""}
-                      </span>
-                      <span className="ml-auto hidden text-sm text-mute sm:inline">{hint}</span>
-                      <span className="w-20 text-right text-sm text-mute">
-                        {row.state === "waiting" ? "sound…" : row.state === "synth" ? "synth" : "ready"}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
-            <p className="mt-2 text-sm text-mute">Tap a part, or press and sweep across several.</p>
-          </section>
-
-          <section aria-labelledby="tune-h">
-            <h2 id="tune-h" className="text-sm font-medium">
-              Let it play a tune
-            </h2>
-            <form
-              className="mt-2 flex flex-col gap-3"
-              onSubmit={(e) => {
-                e.preventDefault();
-                if (busy === "playing") stopTune();
-                else playTyped();
-              }}
-            >
-              <label htmlFor="tune" className="sr-only">
-                Notes or a description of a tune
-              </label>
-              <textarea
-                id="tune"
-                rows={2}
-                value={tuneText}
-                onChange={(e) => setTuneText(e.target.value)}
-                spellCheck={false}
-                className="w-full resize-none border border-line bg-paper p-3 text-base focus:border-ink focus:outline-none"
-              />
-              <p className="-mt-1 text-sm text-mute">
-                Type notes (C E G, a dash for a rest), or describe one: a sleepy lullaby.
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="submit"
-                  disabled={busy === "fetching" || busy === "listening"}
-                  className="flex h-11 items-center gap-2 bg-ink px-5 font-medium text-paper hover:bg-coal active:translate-y-px disabled:bg-fog disabled:text-mute"
-                >
-                  <Icon name={busy === "playing" ? "stop" : "play"} />
-                  {busy === "playing" ? "Stop" : busy === "fetching" ? "Writing it" : "Play"}
-                </button>
-                <button
-                  type="button"
-                  onClick={hum}
-                  disabled={busy === "fetching"}
-                  aria-pressed={busy === "listening"}
-                  className="flex h-11 items-center gap-2 border border-ink px-5 font-medium hover:bg-fog active:translate-y-px aria-pressed:bg-accent"
-                >
-                  <Icon name="mic" />
-                  {busy === "listening" ? "Stop listening" : "Hum a tune"}
-                </button>
-              </div>
-            </form>
-            <p aria-live="polite" className="mt-3 min-h-6 text-sm">
-              {tuneNote && <span className="text-bad">{tuneNote}</span>}
-              {busy === "listening" && <span className="text-mute">Listening for up to {HUM_SECONDS} seconds. Hold each note.</span>}
-              {!tuneNote && busy !== "listening" && tune && (
-                <span className="flex flex-wrap gap-x-1.5 gap-y-1 tabular-nums">
-                  {tune.notes.map(([midi], i) => (
-                    <span key={i} className={i === at ? "bg-accent px-1 font-medium" : "px-1 text-mute"}>
-                      {midi === null ? "–" : noteName(midi)}
-                    </span>
-                  ))}
-                </span>
-              )}
-            </p>
-          </section>
+          {partsPanel}
+          {mode === "learn" ? lessonPanel : mode === "create" ? null : tunePanel}
         </div>
       )}
+
+      {mode === "learn" && diagramPanel}
     </main>
   );
 }
