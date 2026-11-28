@@ -29,6 +29,8 @@ interface Running {
   voice: Voice;
   keys: Key[];
   buffer?: AudioBuffer;
+  /** A seamless stretch of the recording, for held keys. */
+  loop?: AudioBuffer | null;
   /** Pitch of the recorded sound, when it has a clear one. */
   base: number;
   /** Octaves to move so the keys sit near the recording's own pitch. */
@@ -103,6 +105,11 @@ export class Instrument {
   /** Which computer key plays which piece. */
   byLetter = new Map<string, Key>();
   private overlay: SVGGElement;
+  private lights: SVGGElement;
+  private photo: SVGImageElement | null = null;
+  private lit = new Map<Key, SVGGElement>();
+  private next: SVGGElement[] = [];
+  private held = new Map<Key, { timer: ReturnType<typeof setTimeout>; stop?: () => void; at: number }>();
   private unit: number;
   private calm = typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
@@ -114,6 +121,8 @@ export class Instrument {
     this.unit = (svg.viewBox.baseVal.width || 1000) / 100;
     this.overlay = document.createElementNS(NS, "g");
     this.overlay.setAttribute("class", "overlay");
+    this.lights = document.createElementNS(NS, "g");
+    this.overlay.append(this.lights);
     for (const voice of design.voices) {
       const els = [...svg.querySelectorAll<SVGGElement>("g[data-part]")].filter(
         (el) => el.dataset.part === voice.part,
@@ -263,6 +272,7 @@ export class Instrument {
       );
       running.buffer = buffer;
       if (voice.kind === "pitched") {
+        running.loop = this.engine.makeLoop(buffer);
         const centre = mtof(median(running.keys.map((k) => k.midi)));
         const heard = samplePitch(buffer);
         running.base = heard ?? centre;
@@ -274,27 +284,160 @@ export class Instrument {
     }
   }
 
-  /** Make a key sound and light up. `midi` overrides the key's own note. */
-  strike(key: Key, midi?: number) {
+  /**
+   * The photo of the object goes inside the drawing, under the highlights,
+   * so a lit part always shows on top of it.
+   */
+  setPhoto(href: string, svg: SVGSVGElement) {
+    const view = svg.viewBox.baseVal;
+    const image = document.createElementNS(NS, "image");
+    image.setAttribute("href", href);
+    image.setAttribute("x", String(view.x));
+    image.setAttribute("y", String(view.y));
+    image.setAttribute("width", String(view.width));
+    image.setAttribute("height", String(view.height));
+    image.setAttribute("preserveAspectRatio", "none");
+    image.setAttribute("class", "photo");
+    image.style.opacity = "0";
+    svg.insertBefore(image, this.overlay);
+    this.photo = image;
+  }
+
+  /** How much of the photo shows, 0 to 1. */
+  glow(amount: number) {
+    if (this.photo) this.photo.style.opacity = String(amount);
+  }
+
+  /** A yellow copy of the key's shapes, drawn above everything else. */
+  private copyOf(key: Key, cls: string): SVGGElement {
+    const g = document.createElementNS(NS, "g");
+    g.setAttribute("class", cls);
+    for (const el of key.els) {
+      for (const path of el.querySelectorAll("path")) g.append(path.cloneNode() as SVGPathElement);
+    }
+    return g;
+  }
+
+  private light(key: Key) {
+    if (this.lit.has(key)) return;
+    const copy = this.copyOf(key, "lit");
+    this.lights.append(copy);
+    this.lit.set(key, copy);
+    for (const el of key.els) el.setAttribute("data-on", "");
+  }
+
+  private unlight(key: Key) {
+    this.lit.get(key)?.remove();
+    this.lit.delete(key);
+    for (const el of key.els) el.removeAttribute("data-on");
+  }
+
+  private sound(key: Key, midi?: number): { running: Running; note: number } | null {
     const running = this.voices.get(key.part);
-    if (!running) return;
+    if (!running) return null;
     this.engine.wake();
+    const note = midi ?? key.midi;
     if (key.kind === "pitched") {
-      const note = midi ?? key.midi;
       if (running.buffer) {
         this.engine.sample(running.buffer, mtof(note + 12 * running.shift) / running.base, 0.9);
       } else this.engine.pluck(note);
     } else if (running.buffer) {
       this.engine.sample(running.buffer, key.rate * (0.97 + Math.random() * 0.06), 0.9);
     } else this.engine.thump(1 / key.rate);
+    this.mark(key, key.kind === "pitched" ? noteName(note) : key.part);
+    return { running, note };
+  }
 
-    this.mark(key, key.kind === "pitched" ? noteName(midi ?? key.midi) : key.part);
-    for (const el of key.els) el.setAttribute("data-on", "");
+  /** A short hit: sound, light up, and go dark again after `ms`. */
+  strike(key: Key, midi?: number, ms = 240) {
+    if (!this.sound(key, midi)) return;
+    this.light(key);
     clearTimeout(this.off.get(key.el));
     this.off.set(
       key.el,
-      setTimeout(() => key.els.forEach((el) => el.removeAttribute("data-on")), 130),
+      setTimeout(() => {
+        if (!this.held.has(key)) this.unlight(key);
+      }, ms),
     );
+  }
+
+  /** Key down. Stays lit, and a melody key keeps sounding if it is held. */
+  press(key: Key) {
+    if (this.held.has(key)) return;
+    const made = this.sound(key);
+    if (!made) return;
+    clearTimeout(this.off.get(key.el));
+    this.light(key);
+    const entry: { timer: ReturnType<typeof setTimeout>; stop?: () => void; at: number } = {
+      at: performance.now(),
+      timer: setTimeout(() => {
+        if (key.kind !== "pitched") return;
+        const { running, note } = made;
+        entry.stop = running.loop
+          ? this.engine.hold(running.loop, mtof(note + 12 * running.shift) / running.base)
+          : this.engine.drone(note);
+      }, 180),
+    };
+    this.held.set(key, entry);
+  }
+
+  /** Key up. */
+  release(key: Key) {
+    const entry = this.held.get(key);
+    if (!entry) return;
+    clearTimeout(entry.timer);
+    entry.stop?.();
+    this.held.delete(key);
+    // A quick tap still shows: the light stays on for a moment after a very short press.
+    const shown = performance.now() - entry.at;
+    if (shown >= 200) this.unlight(key);
+    else {
+      clearTimeout(this.off.get(key.el));
+      this.off.set(
+        key.el,
+        setTimeout(() => {
+          if (!this.held.has(key)) this.unlight(key);
+        }, 200 - shown),
+      );
+    }
+  }
+
+  releaseAll() {
+    for (const key of [...this.held.keys()]) this.release(key);
+  }
+
+  /**
+   * Play by pointer: press a part, hold it, or sweep across several.
+   * `onUser` hears about every part the person plays.
+   */
+  listen(svg: SVGSVGElement, onUser?: (key: Key) => void) {
+    let active = false;
+    let down: Key | null = null;
+    const go = (target: Element | null) => {
+      const key = this.keyOf(target) ?? null;
+      if (key === down) return;
+      if (down) this.release(down);
+      down = key;
+      if (key) {
+        this.press(key);
+        onUser?.(key);
+      }
+    };
+    const end = () => {
+      active = false;
+      if (down) this.release(down);
+      down = null;
+    };
+    svg.addEventListener("pointerdown", (e) => {
+      active = true;
+      go(e.target as Element);
+    });
+    svg.addEventListener("pointermove", (e) => {
+      if (active) go(document.elementFromPoint(e.clientX, e.clientY));
+    });
+    svg.addEventListener("pointerup", end);
+    svg.addEventListener("pointerleave", end);
+    svg.addEventListener("pointercancel", end);
   }
 
   /** Move a tune by whole octaves so it sits on this instrument's keys. */
@@ -314,15 +457,25 @@ export class Instrument {
   }
 
   /** Play one note of a tune on the nearest key, at its exact pitch. */
-  playNote(midi: number) {
+  playNote(midi: number, ms?: number) {
     const key = this.nearest(midi);
-    if (key) this.strike(key, midi);
+    if (key) this.strike(key, midi, ms);
   }
 
   /** Mark the note to press next, for follow-along. Every piece that plays it lights. Pass nothing to clear. */
   point(key?: Key) {
+    for (const g of this.next) g.remove();
+    this.next = [];
+    if (!key) return;
     for (const k of this.melody) {
-      for (const el of k.els) el.toggleAttribute("data-next", !!key && k.midi === key.midi);
+      if (k.midi !== key.midi) continue;
+      const copy = this.copyOf(k, "next");
+      this.lights.append(copy);
+      this.next.push(copy);
+      for (const el of k.els) el.setAttribute("data-next", "");
+    }
+    for (const k of this.melody) {
+      if (k.midi !== key.midi) for (const el of k.els) el.removeAttribute("data-next");
     }
   }
 }

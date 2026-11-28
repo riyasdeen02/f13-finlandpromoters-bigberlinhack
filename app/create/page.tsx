@@ -1,5 +1,5 @@
-import { Player } from "@/components/Player";
+import { Band } from "@/components/Band";
 
 export default function Page() {
-  return <Player mode="create" />;
+  return <Band />;
 }

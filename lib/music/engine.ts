@@ -74,6 +74,91 @@ export class Engine {
     osc.stop(now + 0.25);
   }
 
+  /**
+   * Cut a steady stretch out of a recorded sound and make it loop without a click,
+   * so a held key can keep sounding. Null if the sound is too short or too quiet.
+   */
+  makeLoop(buffer: AudioBuffer): AudioBuffer | null {
+    const sr = buffer.sampleRate;
+    const data = buffer.getChannelData(0);
+    let peak = 0;
+    let peakAt = 0;
+    for (let i = 0; i < data.length; i++) {
+      const v = Math.abs(data[i]);
+      if (v > peak) {
+        peak = v;
+        peakAt = i;
+      }
+    }
+    const fade = Math.floor(sr * 0.04);
+    const start = Math.max(peakAt + Math.floor(sr * 0.06), fade);
+    const end = Math.min(data.length - Math.floor(sr * 0.03), start + Math.floor(sr * 0.5));
+    const length = end - start;
+    if (length < sr * 0.18) return null;
+
+    // Level out the natural fade of the sound across the stretch.
+    const win = Math.floor(sr * 0.02);
+    const rms = (from: number) => {
+      let sum = 0;
+      for (let i = from; i < from + win && i < data.length; i++) sum += data[i] * data[i];
+      return Math.sqrt(sum / win);
+    };
+    const target = rms(start);
+    if (target < 0.004) return null;
+    const flat = (i: number) => data[i] * Math.min(6, target / Math.max(1e-4, rms(i - (i % win))));
+
+    const loop = this.ctx.createBuffer(1, length, sr);
+    const out = loop.getChannelData(0);
+    for (let i = 0; i < length; i++) out[i] = flat(start + i);
+    // Blend the end into what came just before the start, so the join is smooth.
+    for (let i = 0; i < fade; i++) {
+      const t = i / fade;
+      out[length - fade + i] = out[length - fade + i] * (1 - t) + flat(start - fade + i) * t;
+    }
+    return loop;
+  }
+
+  /** Keep a looped sound going until the returned function is called. */
+  hold(loop: AudioBuffer, rate: number, gain = 0.5): () => void {
+    const now = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    const amp = this.ctx.createGain();
+    src.buffer = loop;
+    src.loop = true;
+    src.playbackRate.value = rate;
+    amp.gain.setValueAtTime(0, now);
+    amp.gain.linearRampToValueAtTime(gain, now + 0.15);
+    src.connect(amp).connect(this.out);
+    src.start();
+    return () => {
+      const t = this.ctx.currentTime;
+      amp.gain.cancelScheduledValues(t);
+      amp.gain.setValueAtTime(amp.gain.value, t);
+      amp.gain.linearRampToValueAtTime(0, t + 0.2);
+      src.stop(t + 0.25);
+    };
+  }
+
+  /** A held synth tone, the stand-in when there is no recorded sound to loop. */
+  drone(midi: number, gain = 0.25): () => void {
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const amp = this.ctx.createGain();
+    osc.type = "triangle";
+    osc.frequency.value = mtof(midi);
+    amp.gain.setValueAtTime(0, now);
+    amp.gain.linearRampToValueAtTime(gain, now + 0.12);
+    osc.connect(amp).connect(this.out);
+    osc.start();
+    return () => {
+      const t = this.ctx.currentTime;
+      amp.gain.cancelScheduledValues(t);
+      amp.gain.setValueAtTime(amp.gain.value, t);
+      amp.gain.linearRampToValueAtTime(0, t + 0.2);
+      osc.stop(t + 0.25);
+    };
+  }
+
   /** How loud it is right now, 0 to about 1. */
   level(): number {
     this.analyser.getFloatTimeDomainData(this.scratch);

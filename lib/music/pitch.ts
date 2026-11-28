@@ -6,12 +6,14 @@ export function detectPitch(
   sampleRate: number,
   minHz = 70,
   maxHz = 1600,
+  /** Lower is stricter. A hummed voice is breathier than an instrument and needs more slack. */
+  strict = 0.15,
 ): number | null {
   const size = Math.min(samples.length, 2048);
   if (size < 512) return null;
   let energy = 0;
   for (let i = 0; i < size; i++) energy += samples[i] * samples[i];
-  if (Math.sqrt(energy / size) < 0.01) return null;
+  if (Math.sqrt(energy / size) < 0.006) return null;
 
   const tauMin = Math.max(2, Math.floor(sampleRate / maxHz));
   const tauMax = Math.min(Math.floor(size / 2) - 1, Math.floor(sampleRate / minHz));
@@ -35,7 +37,7 @@ export function detectPitch(
   }
   let tau = -1;
   for (let t = tauMin; t <= tauMax; t++) {
-    if (norm[t] < 0.15) {
+    if (norm[t] < strict) {
       while (t + 1 <= tauMax && norm[t + 1] < norm[t]) t++;
       tau = t;
       break;

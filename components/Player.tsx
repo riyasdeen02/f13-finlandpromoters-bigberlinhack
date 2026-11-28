@@ -5,11 +5,11 @@ import { SvgView } from "@/components/SvgView";
 import { draw } from "@/lib/espresso/client";
 import { Engine } from "@/lib/music/engine";
 import { BEAT_KEYS, Instrument, MELODY_KEYS, type Key } from "@/lib/music/instrument";
-import { framesToTune, ftom, noteName, parseNotes } from "@/lib/music/notes";
+import { framesToTune, ftom, noteName, parseNotes, tuneToText } from "@/lib/music/notes";
 import { detectPitch } from "@/lib/music/pitch";
 import type { Design, Tune } from "@/lib/music/types";
 
-export type Mode = "play" | "instruments" | "create" | "learn";
+export type Mode = "play" | "instruments" | "learn";
 
 const MODES: Record<Mode, { label: string; placeholder: string; ideas: string[] }> = {
   play: {
@@ -21,11 +21,6 @@ const MODES: Record<Mode, { label: string; placeholder: string; ideas: string[] 
     label: "Pick an instrument, or name one",
     placeholder: "a harp",
     ideas: ["a harp", "a kalimba", "a drum kit", "a piano keyboard with one octave of keys", "a pan flute", "an acoustic guitar", "a trumpet"],
-  },
-  create: {
-    label: "Played by",
-    placeholder: "a harp",
-    ideas: ["a harp", "a kalimba", "a red bicycle", "a row of eight glass bottles", "a dragon breathing fire"],
   },
   learn: {
     label: "Learn a song on",
@@ -65,15 +60,15 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
   const [tagline, setTagline] = useState("");
   const [photo, setPhoto] = useState("");
   const [real, setReal] = useState(true);
-  const [view, setView] = useState("0 0 1 1");
   const [hints, setHints] = useState(true);
-  const [pressed, setPressed] = useState("");
+  const [pressed, setPressed] = useState<Set<string>>(new Set());
   const [letters, setLetters] = useState<{ letter: string; label: string }[]>([]);
   const [tuneText, setTuneText] = useState("C E G E C E G_ A G E C_");
   const [tune, setTune] = useState<Tune | null>(null);
   const [at, setAt] = useState(-1);
   const [busy, setBusy] = useState<"" | "fetching" | "playing" | "listening">("");
   const [tuneNote, setTuneNote] = useState("");
+  const [hearing, setHearing] = useState("");
   const [follow, setFollow] = useState<{ name: string; at: number; total: number } | null>(null);
   const [diagram, setDiagram] = useState<{ ask: string; svg: string; busy: boolean; problem: string }>({ ask: "", svg: "", busy: false, problem: "" });
 
@@ -88,7 +83,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
   const objectRef = useRef("");
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const stopHum = useRef<(() => void) | null>(null);
-  const photoEl = useRef<SVGImageElement>(null);
+  const photoRef = useRef("");
   const meterEl = useRef<HTMLSpanElement>(null);
   const realRef = useRef(true);
 
@@ -126,7 +121,8 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       const out = await draw({ request, photo: true });
       if (run.current !== id) return;
       setSvg(out.svg);
-      setPhoto(out.photo?.dataUrl ?? "");
+      photoRef.current = out.photo?.dataUrl ?? "";
+      setPhoto(photoRef.current);
     } catch (e) {
       if (run.current !== id) return;
       setProblem(e instanceof Error ? e.message : "The drawing could not be made.");
@@ -137,7 +133,6 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
   /** The drawing is in the page: decide what is playable and fetch its sounds. */
   const onReady = useCallback(async (el: SVGSVGElement) => {
     const id = run.current;
-    setView(el.getAttribute("viewBox") ?? "0 0 1 1");
     const counts = new Map<string, number>();
     for (const g of el.querySelectorAll<SVGGElement>("g[data-part]")) {
       const name = g.dataset.part ?? "";
@@ -171,6 +166,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
 
     const made = new Instrument(engine.current ?? new Engine(), el, design);
     instrument.current = made;
+    if (photoRef.current) made.setPhoto(photoRef.current, el);
     setLetters(
       [...made.byLetter].map(([letter, key]) => ({
         letter,
@@ -203,31 +199,8 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       }
     } else startPending();
 
-    // Press, or press and sweep across parts, to play.
-    let down = false;
-    let last: Element | null = null;
-    const hit = (target: Element | null) => {
-      const key = made.keyOf(target);
-      if (!key || key.el === last) return;
-      last = key.el;
-      made.strike(key);
-      userHit.current(key);
-    };
-    el.addEventListener("pointerdown", (e) => {
-      down = true;
-      last = null;
-      hit(e.target as Element);
-    });
-    el.addEventListener("pointermove", (e) => {
-      if (down) hit(document.elementFromPoint(e.clientX, e.clientY));
-    });
-    const up = () => {
-      down = false;
-      last = null;
-    };
-    el.addEventListener("pointerup", up);
-    el.addEventListener("pointerleave", up);
-    el.addEventListener("pointercancel", up);
+    // Press a part, hold it, or sweep across several.
+    made.listen(el, (key) => userHit.current(key));
   }, []);
 
   // Computer keyboard: home row for the melody, bottom row for the beats.
@@ -236,18 +209,34 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       const made = instrument.current;
       const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea");
       if (!made || typing || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
-      const key = made.byLetter.get(e.key.toLowerCase());
+      const letter = e.key.toLowerCase();
+      const key = made.byLetter.get(letter);
       if (!key) return;
-      made.strike(key);
+      made.press(key);
       userHit.current(key);
-      setPressed(e.key.toLowerCase());
+      setPressed((set) => new Set(set).add(letter));
     };
-    const onUp = () => setPressed("");
+    const onUp = (e: KeyboardEvent) => {
+      const letter = e.key.toLowerCase();
+      const key = instrument.current?.byLetter.get(letter);
+      if (key) instrument.current?.release(key);
+      setPressed((set) => {
+        const next = new Set(set);
+        next.delete(letter);
+        return next;
+      });
+    };
+    const onBlur = () => {
+      instrument.current?.releaseAll();
+      setPressed(new Set());
+    };
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", onUp);
+    window.addEventListener("blur", onBlur);
     return () => {
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", onUp);
+      window.removeEventListener("blur", onBlur);
     };
   }, []);
 
@@ -263,7 +252,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       const level = engine.current?.level() ?? 0;
       glow = Math.min(1, glow * 0.985 + level * 0.35);
       if (meterEl.current) meterEl.current.style.transform = `scaleX(${Math.min(1, level * 4)})`;
-      if (photoEl.current) photoEl.current.style.opacity = realRef.current ? String(glow) : "0";
+      instrument.current?.glow(realRef.current ? glow : 0);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
@@ -302,7 +291,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       }
       const [midi, beats] = song.notes[i];
       setAt(i);
-      if (midi !== null) instrument.current?.playNote(midi + shift);
+      if (midi !== null) instrument.current?.playNote(midi + shift, Math.max(200, beats * beat * 0.8));
       timer.current = setTimeout(() => step(i + 1), beats * beat);
     };
     step(0);
@@ -392,7 +381,10 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
     eng.wake();
     let stream: MediaStream;
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // Noise suppression treats a steady hum as noise and removes it, so it is turned off.
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+      });
     } catch {
       setTuneNote("The microphone is blocked. Allow it in the browser, or type notes.");
       return;
@@ -406,8 +398,9 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
     const frameMs = 50;
     const poll = setInterval(() => {
       ear.getFloatTimeDomainData(scratch);
-      const hz = detectPitch(scratch, eng.ctx.sampleRate, 80, 1000);
+      const hz = detectPitch(scratch, eng.ctx.sampleRate, 80, 1000, 0.22);
       frames.push(hz ? ftom(hz) : null);
+      setHearing(hz ? noteName(Math.round(ftom(hz))) : "");
     }, frameMs);
     const finish = () => {
       clearInterval(poll);
@@ -416,9 +409,12 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       source.disconnect();
       stopHum.current = null;
       setBusy("");
+      setHearing("");
       const heard = framesToTune(frames, frameMs);
-      if (heard) perform(heard);
-      else setTuneNote("No tune was heard. Hum a little louder and hold each note.");
+      if (heard) {
+        setTuneText(tuneToText(heard)); // shown as notes, so it can be corrected by hand
+        perform(heard);
+      } else setTuneNote("No tune was heard. Sing \"la la la\" a little louder, and hold each note.");
     };
     const limit = setTimeout(finish, HUM_SECONDS * 1000);
     stopHum.current = finish;
@@ -577,7 +573,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
   const tunePanel = (
     <section aria-labelledby="tune-h">
       <h2 id="tune-h" className="text-sm font-medium">
-        {mode === "create" ? "What should it play?" : "Let it play a tune"}
+        Let it play a tune
       </h2>
       <form
         className="mt-2 flex flex-col gap-3"
@@ -622,9 +618,25 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
           </button>
         </div>
       </form>
+      <details className="mt-3 text-sm text-mute">
+        <summary className="cursor-pointer underline decoration-line underline-offset-4 hover:text-ink">How to hum so it understands</summary>
+        <ol className="mt-2 list-decimal space-y-1 pl-5">
+          <li>Press Hum a tune and allow the microphone.</li>
+          <li>Sing &ldquo;la la la&rdquo; or &ldquo;da da da&rdquo;, or whistle. One note at a time.</li>
+          <li>Hold each note for about half a second and leave a tiny gap before the next.</li>
+          <li>Watch &ldquo;Hearing&rdquo;: it shows the note it picks up while you sing.</li>
+          <li>Press Stop listening. The notes appear in the box, where you can correct them.</li>
+        </ol>
+        <p className="mt-2">A quiet room helps. Words, chords and background music confuse it.</p>
+      </details>
       <p aria-live="polite" className="mt-3 min-h-6 text-sm">
         {tuneNote && <span className="text-bad">{tuneNote}</span>}
-        {busy === "listening" && <span className="text-mute">Listening for up to {HUM_SECONDS} seconds. Hold each note.</span>}
+        {busy === "listening" && (
+          <span className="text-mute">
+            Listening for up to {HUM_SECONDS} seconds.{" "}
+            <span className="font-medium text-ink">{hearing ? `Hearing ${hearing}` : "Hearing nothing yet"}</span>
+          </span>
+        )}
         {!tuneNote && busy !== "listening" && tune && (
           <span className="flex flex-wrap gap-x-1.5 gap-y-1 tabular-nums">
             {tune.notes.map(([midi], i) => (
@@ -641,8 +653,6 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-5 pb-10 md:px-10">
       <Nav />
-
-      {mode === "create" && <div className="mt-6 md:mt-9">{tunePanel}</div>}
 
       <form
         className="mt-6 flex items-end gap-3 md:mt-9"
@@ -662,7 +672,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
             placeholder={config.placeholder}
             autoComplete="off"
             spellCheck={false}
-            className={`mt-1 w-full border-b border-ink bg-transparent pb-2 font-medium tracking-[-0.03em] placeholder:text-ash focus:outline-none ${mode === "create" ? "text-2xl md:text-3xl" : "text-3xl md:text-5xl"}`}
+            className={`mt-1 w-full border-b border-ink bg-transparent pb-2 font-medium tracking-[-0.03em] placeholder:text-ash focus:outline-none text-3xl md:text-5xl`}
           />
         </div>
         <button
@@ -694,22 +704,6 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
             <div className="stage absolute inset-0" data-hints={hints ? "" : undefined}>
               <SvgView svg={svg} className="absolute inset-0 p-[5%]" onReady={onReady} />
             </div>
-          )}
-          {photo && (
-            <svg
-              viewBox={view}
-              aria-hidden
-              className="pointer-events-none absolute inset-0 size-full p-[5%]"
-            >
-              <image
-                ref={photoEl}
-                href={photo}
-                width="100%"
-                height="100%"
-                preserveAspectRatio="none"
-                style={{ opacity: 0 }}
-              />
-            </svg>
           )}
           {stage === "idle" && (
             <p className="absolute inset-0 grid place-items-center p-8 text-center text-lg text-mute">
@@ -766,11 +760,19 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
                 onPointerDown={() => {
                   const key = instrument.current?.byLetter.get(letter);
                   if (!key) return;
-                  instrument.current?.strike(key);
+                  instrument.current?.press(key);
                   userHit.current(key);
                 }}
+                onPointerUp={() => {
+                  const key = instrument.current?.byLetter.get(letter);
+                  if (key) instrument.current?.release(key);
+                }}
+                onPointerLeave={() => {
+                  const key = instrument.current?.byLetter.get(letter);
+                  if (key) instrument.current?.release(key);
+                }}
                 title={label}
-                className={`flex h-12 min-w-11 flex-col items-center justify-center border px-2 leading-none select-none active:bg-accent ${pressed === letter ? "border-ink bg-accent" : "border-line hover:border-ink"}`}
+                className={`flex h-12 min-w-11 flex-col items-center justify-center border px-2 leading-none select-none active:bg-accent ${pressed.has(letter) ? "border-ink bg-accent" : "border-line hover:border-ink"}`}
               >
                 <span className="font-medium">{letter.toUpperCase()}</span>
                 <span className="mt-1 max-w-16 truncate text-[11px] text-mute">{label}</span>
@@ -783,7 +785,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       {stage === "ready" && (
         <div className="mt-8 grid gap-10 md:grid-cols-2 md:gap-14">
           {partsPanel}
-          {mode === "learn" ? lessonPanel : mode === "create" ? null : tunePanel}
+          {mode === "learn" ? lessonPanel : tunePanel}
         </div>
       )}
 

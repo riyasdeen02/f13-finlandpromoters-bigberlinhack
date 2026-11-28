@@ -55,13 +55,27 @@ textarea {
   fill: var(--color-accent-hi);
   transition-duration: 120ms;
 }
-.stage g[data-key] path {
-  transition: fill 420ms var(--ease-out-expo);
+.stage .photo {
+  pointer-events: none;
 }
-.stage g[data-key][data-on] path {
+/* A struck or held part: a yellow copy drawn above the drawing and the photo. */
+.stage .lit path {
   fill: var(--color-accent);
-  transition-duration: 40ms;
+  stroke: var(--color-accent);
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
 }
+.stage .next path {
+  fill: var(--color-accent);
+  stroke: var(--color-ink);
+  stroke-width: 2;
+  vector-effect: non-scaling-stroke;
+  animation: next-key 700ms ease-in-out infinite alternate;
+}
+@keyframes next-key {
+  to { fill: var(--color-ink); }
+}
+
 /* Drawn on top of the instrument: key letters, and a ring and note name for every strike. */
 .stage .overlay {
   pointer-events: none;
@@ -104,15 +118,6 @@ textarea {
   to { transform: translateY(-9%); opacity: 0; }
 }
 
-/* Follow-along: the key to press next. */
-.stage g[data-key][data-next] path {
-  fill: var(--color-accent);
-  animation: next-key 900ms ease-in-out infinite alternate;
-}
-@keyframes next-key {
-  to { fill: var(--color-ink); }
-}
-
 /* Thin parts such as strings get a wider invisible area to hit. */
 .stage g[data-key] path {
   pointer-events: all;
@@ -125,10 +130,7 @@ textarea {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stage g[data-key] path {
-    transition-duration: 1ms;
-  }
-  .stage g[data-key][data-next] path {
+  .stage .next path {
     animation: none;
   }
 }

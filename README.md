@@ -10,14 +10,14 @@ Built for the Big Berlin Hack. Next.js 16, TypeScript, Tailwind 4.
 | --- | --- |
 | **Play Anything** (`/`) | Type any object and play it. |
 | **Instruments** (`/instruments`) | The same stage, starting from real instruments: harp, kalimba, drum kit, piano keys, pan flute, guitar, trumpet. |
-| **Create** (`/create`) | Tune first. Type notes, describe a tune or hum, then choose what performs it. If nothing is drawn yet, pressing Play draws the performer and starts when its sound is ready. |
+| **Create** (`/create`) | Build a band of up to four objects. Pick one, press Record and play it; what you hit joins its loop. Add the next one on top. A player can also be given typed notes or a described tune. |
 | **Learn** (`/learn`) | Follow the lights: pick a song, the part to press next lights up and waits for you. Below it, ask Espresso for any music diagram. |
 
 ## What you can do on the stage
 
-- **Play it**: tap a part, or press and sweep across several. Every strike lights the part, shakes it, and shows a ring and the note name.
+- **Play it**: tap a part, hold it to keep the note sounding, or press and sweep across several. Every strike lights the part, shakes it, and shows a ring and the note name.
 - **Keyboard**: the home row (`A S D F ...`) plays the melody part and the bottom row (`Z X C ...`) the beats. Letter badges on the drawing and the key strip under it show which key plays what; "Show keys" hides the badges.
-- **Let it play a tune**: type notes (`C E G_ - A`), describe one ("a sleepy lullaby"), or hum into the microphone.
+- **Let it play a tune**: type notes (`C E G_ - A`; `_` doubles a note, `/` halves it), describe one ("a sleepy lullaby"), or hum into the microphone. A hummed tune is written back as notes so it can be corrected.
 - **Watch it turn real**: the louder and longer you play, the more the drawing fades into its photo.
 
 ## Run

@@ -9,7 +9,7 @@ export const noteName = (midi: number) => NAMES[((midi % 12) + 12) % 12];
 
 /**
  * Read typed notes: "C E G", "C4 D#4 Bb3", "-" for a rest.
- * A trailing "_" doubles the length ("G_"). Returns null if the text is not notes.
+ * A trailing "_" doubles the length ("G_"), "/" halves it ("G/"). Returns null if the text is not notes.
  */
 export function parseNotes(text: string): Tune | null {
   const tokens = text.trim().split(/[\s,|]+/).filter(Boolean);
@@ -20,11 +20,11 @@ export function parseNotes(text: string): Tune | null {
       notes.push([null, token.length]);
       continue;
     }
-    const m = /^([A-Ga-g])([#b♯♭]?)(\d)?(_*)$/.exec(token);
+    const m = /^([A-Ga-g])([#b♯♭]?)(\d)?(_*|\/)$/.exec(token);
     if (!m) return null;
     const accidental = m[2] === "#" || m[2] === "♯" ? 1 : m[2] ? -1 : 0;
     const octave = m[3] ? Number(m[3]) : 4;
-    notes.push([12 * (octave + 1) + STEP[m[1].toLowerCase()] + accidental, 2 ** m[4].length]);
+    notes.push([12 * (octave + 1) + STEP[m[1].toLowerCase()] + accidental, m[4] === "/" ? 0.5 : 2 ** m[4].length]);
   }
   return { bpm: 120, notes };
 }
@@ -42,26 +42,56 @@ export function scaleNotes(count: number): number[] {
   });
 }
 
-/** Turn pitch readings taken every `frameMs` into notes. */
+/** Write a tune back as typed notes, so a hummed tune can be read and edited. */
+export function tuneToText(tune: Tune): string {
+  return tune.notes
+    .map(([midi, beats]) => {
+      if (midi === null) return "-";
+      const length = beats <= 0.5 ? "/" : beats >= 4 ? "__" : beats >= 2 ? "_" : "";
+      return `${noteName(midi)}${Math.floor(midi / 12) - 1}${length}`;
+    })
+    .join(" ");
+}
+
+const middle = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
+
+/**
+ * Turn pitch readings taken every `frameMs` into notes.
+ * A voice wobbles, so readings within most of a semitone of each other count as one note,
+ * and its pitch is the middle reading. Very short blips are dropped.
+ */
 export function framesToTune(frames: (number | null)[], frameMs: number): Tune | null {
   const bpm = 120;
   const beatMs = 60_000 / bpm;
+  // Remove single-frame glitches (a lone octave jump or dropout).
+  const clean = frames.map((f, i) => {
+    const near = [frames[i - 1], f, frames[i + 1]].filter((v): v is number => v != null);
+    return f === null ? (near.length === 2 ? (near[0] + near[1]) / 2 : null) : middle(near);
+  });
+
   const notes: Note[] = [];
-  let i = 0;
-  while (i < frames.length) {
-    const value = frames[i] === null ? null : Math.round(frames[i]!);
-    let j = i + 1;
-    while (j < frames.length && (frames[j] === null ? null : Math.round(frames[j]!)) === value) j++;
-    const ms = (j - i) * frameMs;
-    if (ms >= 110) {
-      const beats = Math.max(0.5, Math.round((ms / beatMs) * 2) / 2);
-      const last = notes[notes.length - 1];
-      if (value === null && last?.[0] === null) last[1] += beats;
-      else notes.push([value, Math.min(beats, 4)]);
-    }
-    i = j;
+  let run: number[] = [];
+  let quiet = 0;
+  const close = () => {
+    if (run.length * frameMs >= 120) {
+      if (quiet * frameMs >= 300 && notes.length) {
+        notes.push([null, Math.min(2, Math.max(0.5, Math.round((quiet * frameMs) / beatMs)))]);
+      }
+      const beats = Math.max(0.5, Math.round((run.length * frameMs * 2) / beatMs) / 2);
+      notes.push([Math.round(middle(run)), Math.min(4, beats)]);
+      quiet = 0;
+    } else quiet += run.length;
+    run = [];
+  };
+  for (const f of clean) {
+    if (f === null) {
+      if (run.length) close();
+      quiet++;
+    } else if (run.length && Math.abs(f - middle(run)) > 0.8) {
+      close();
+      run = [f];
+    } else run.push(f);
   }
-  while (notes[0]?.[0] === null) notes.shift();
-  while (notes[notes.length - 1]?.[0] === null) notes.pop();
+  if (run.length) close();
   return notes.filter((n) => n[0] !== null).length >= 2 ? { bpm, notes } : null;
 }
