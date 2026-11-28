@@ -1,81 +1,42 @@
-# Espresso base
+# Play Anything
 
-Starting point for our Big Berlin Hack project on F13's Espresso model (words in, one SVG out).
-Next.js 16 + TypeScript + Tailwind. The API key stays on the server.
+Name any object. F13's Espresso model draws it as vector art in named parts, Gemini decides which parts are playable and what they sound like, ElevenLabs makes those sounds, and the drawing becomes an instrument.
+
+Built for the Big Berlin Hack. Next.js 16, TypeScript, Tailwind 4.
+
+## What you can do
+
+- **Draw anything**: a harp, a bicycle, a row of bottles, a dragon.
+- **Play it**: tap a part, or press and sweep across several. On a keyboard, the home row (`A S D F ...`) plays the melody part and the bottom row (`Z X C ...`) plays the beats.
+- **Let it play a tune**: type notes (`C E G_ - A`), describe one ("a sleepy lullaby"), or hum into the microphone.
+- **Watch it turn real**: the louder and longer you play, the more the drawing fades into its photo.
 
 ## Run
 
 ```bash
-cp .env.example .env.local   # then paste the key into ESPRESSO_API_KEY
+cp .env.example .env.local   # then fill in the keys
 npm install
 npm run dev                  # http://localhost:3000
 ```
 
+Only `ESPRESSO_API_KEY` is required. Without `GEMINI_API_KEY` the most repeated part carries the melody and described tunes are random. Without `ELEVENLABS_API_KEY` a built-in synth is used.
+
 Behind an HTTP proxy, start Node with `NODE_USE_ENV_PROXY=1`.
 
-The key lasts 48 hours. Get a new one from the F13 page with the same email.
+## How it works
 
-## Pages
+1. `POST /api/draw` asks Espresso for the drawing and its matching photo in one request (`lib/espresso/server.ts`). Each part arrives as its own group with a name; `sanitizeSvg` keeps that name as `data-part`.
+2. `POST /api/design` sends the part names to Gemini, which picks 2 to 5 playable parts, marks one as the melody, and writes a sound description for each (`app/api/design/route.ts`).
+3. `GET /api/sound` turns each description into a short MP3 with ElevenLabs (`lib/sound/server.ts`).
+4. In the browser, `lib/music/instrument.ts` turns every piece of the melody part into a key: long or large pieces sound low, equal pieces run left to right. The recorded sound's own pitch is detected (`lib/music/pitch.ts`) and it is sped up or slowed down per note.
+5. `POST /api/tune` asks Gemini for a melody from a description. Typed notes and hummed tunes are handled in the browser (`lib/music/notes.ts`).
 
-| Page | What it is |
-| --- | --- |
-| `/` | **Take Anything Apart** - type a thing or a short story (one page per sentence). Tap a part to pick it, drag it, paint it, remove it, take the whole drawing apart, or "Look inside" to get a new drawing of just that part. |
-| `/game` | **Piece by Piece** - a drawing appears one part at a time; guess it early for more points. Has shareable challenge links. |
-| `/playground` | Raw test page for the API options. |
+Everything the three services return is cached on disk in `.cache/`, so a repeated object is instant. Run through your demo objects once beforehand.
 
-## What is here
+## Good to know about Espresso
 
-| Path | What it does |
-| --- | --- |
-| `lib/espresso/server.ts` | Server-only `draw()`. Calls Espresso, spaces calls to stay under 2 a second, retries 429/502/504, 300 s timeout, caches answers in `.cache/espresso/`, joins duplicate requests. |
-| `app/api/draw/route.ts` | `POST /api/draw` - the only thing the browser talks to. |
-| `lib/espresso/client.ts` | Browser `draw()` and the `useDraw()` hook. |
-| `lib/espresso/svg.ts` | `sanitizeSvg`, `getParts`, `svgToDataUrl`, `downloadSvg`. |
-| `components/SvgView.tsx` | Puts a drawing in the page as real DOM. `onReady` gives the live `<svg>` to style, animate or make clickable. |
-| `components/Explorer.tsx` | The take-apart and story page. |
-| `components/Game.tsx`, `lib/game/rounds.ts` | The guessing game and its rounds. |
-| `components/Playground.tsx` | Test page: prompt, labels, language, photo fade, download. |
-| `lib/espresso/types.ts` | Shared types and the 55 language codes. |
-
-## Use it
-
-In a client component:
-
-```tsx
-const { draw, result, error, loading } = useDraw();
-draw({ request: "the water cycle" });
-draw({ request: "a running shoe", labels: true, language: "ja" });
-draw({ request: "a hot air balloon", photo: true });   // result.photo.dataUrl
-draw({ request: "a red bicycle", fresh: true });        // skip cache, new variant
-```
-
-```tsx
-<SvgView svg={result.svg} onReady={(el) => el.querySelectorAll("path") /* ... */} />
-```
-
-On the server (route handler, server action):
-
-```ts
-import { draw } from "@/lib/espresso/server";
-const { svg } = await draw({ request: "map of Peru" });
-```
-
-Raw HTTP:
-
-```bash
-curl -s localhost:3000/api/draw -H 'Content-Type: application/json' -d '{"request":"a red bicycle"}'
-```
-
-Errors come back as `{ error: { code, message, status } }`. The one to handle in UI is
-`unsupported_request` (422): the words named nothing to draw.
-
-## Good to know
-
-- Drawings come as one group per part, and `SvgView` tags each with its name: `<g data-part="wheel rim">`. Use `getParts(el)` or CSS like `[data-part="basket"]` to recolour, animate or make parts clickable. Diagrams, charts and maps do not have these groups; they use real `<text>` instead.
-
-- The words pick the kind of picture: say "bar chart of...", "flowchart of...", "map of..." or you get a drawing.
-- `labels`, `language` work on drawings only; `photo` on drawings and diagrams. Both are best effort.
-- The same words always give the same picture. There is no "another version"; change the words.
-- Nothing is remembered between calls. To change a picture, send the whole request again in other words.
-- Drawings can take a while. The cache makes repeat prompts instant, which helps for demos. `ESPRESSO_CACHE=off` turns it off.
-- On a serverless host the disk cache is skipped silently and the rate limiter is per instance.
+- A new drawing with its photo takes about 15 to 20 seconds.
+- The same words always give the same picture.
+- Only drawings of things have named parts. Diagrams, charts and maps do not.
+- There is one art style; style words are ignored.
+- Keys never reach the browser. All three services are called from the server.

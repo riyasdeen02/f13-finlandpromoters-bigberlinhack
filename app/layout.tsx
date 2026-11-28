@@ -2,8 +2,8 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "Espresso Playground",
-  description: "Base for building on F13's Espresso vector model.",
+  title: "Play Anything",
+  description: "Name anything. It gets drawn, then you play it.",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
