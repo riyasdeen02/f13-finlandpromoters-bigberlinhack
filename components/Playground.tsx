@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useCallback, useState } from "react";
 import { SvgView } from "@/components/SvgView";
 import { useDraw } from "@/lib/espresso/client";
 import { downloadSvg } from "@/lib/espresso/svg";
@@ -23,6 +23,17 @@ export function Playground() {
   const [photo, setPhoto] = useState(false);
   const [language, setLanguage] = useState<Language>("en");
   const [fade, setFade] = useState(0);
+  const [part, setPart] = useState("");
+
+  // Demo of working with the live SVG: show the name of the part under the pointer.
+  const onReady = useCallback((el: SVGSVGElement) => {
+    setPart("");
+    el.addEventListener("pointerover", (e) => {
+      const g = (e.target as Element).closest<SVGGElement>("g[data-part]");
+      setPart(g?.dataset.part ?? "");
+    });
+    el.addEventListener("pointerleave", () => setPart(""));
+  }, []);
 
   const send = (text = request, fresh = false) => {
     if (!text.trim()) return;
@@ -145,7 +156,16 @@ export function Playground() {
         <div className="relative aspect-square w-full overflow-hidden rounded-lg border border-line bg-white md:aspect-auto md:min-h-[32rem] md:flex-1">
           {result ? (
             <>
-              <SvgView svg={result.svg} className="absolute inset-0 p-4" />
+              <SvgView
+                svg={result.svg}
+                className="absolute inset-0 p-4 [&_[data-part]]:cursor-pointer [&_[data-part]]:transition-opacity [&_[data-part]:hover]:opacity-50"
+                onReady={onReady}
+              />
+              {part && (
+                <p className="absolute left-3 top-3 rounded-md bg-ink px-2 py-1 text-xs text-white">
+                  {part}
+                </p>
+              )}
               {result.photo && (
                 // eslint-disable-next-line @next/next/no-img-element
                 <img

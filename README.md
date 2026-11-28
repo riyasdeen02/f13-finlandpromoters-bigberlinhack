@@ -11,6 +11,8 @@ npm install
 npm run dev                  # http://localhost:3000
 ```
 
+Behind an HTTP proxy, start Node with `NODE_USE_ENV_PROXY=1`.
+
 The key lasts 48 hours. Get a new one from the F13 page with the same email.
 
 ## What is here
@@ -20,7 +22,7 @@ The key lasts 48 hours. Get a new one from the F13 page with the same email.
 | `lib/espresso/server.ts` | Server-only `draw()`. Calls Espresso, spaces calls to stay under 2 a second, retries 429/502/504, 300 s timeout, caches answers in `.cache/espresso/`, joins duplicate requests. |
 | `app/api/draw/route.ts` | `POST /api/draw` - the only thing the browser talks to. |
 | `lib/espresso/client.ts` | Browser `draw()` and the `useDraw()` hook. |
-| `lib/espresso/svg.ts` | `sanitizeSvg`, `svgToDataUrl`, `downloadSvg`. |
+| `lib/espresso/svg.ts` | `sanitizeSvg`, `getParts`, `svgToDataUrl`, `downloadSvg`. |
 | `components/SvgView.tsx` | Puts a drawing in the page as real DOM. `onReady` gives the live `<svg>` to style, animate or make clickable. |
 | `components/Playground.tsx` | Test page at `/`: prompt, labels, language, photo fade, download. Replace with the real app. |
 | `lib/espresso/types.ts` | Shared types and the 55 language codes. |
@@ -58,6 +60,8 @@ Errors come back as `{ error: { code, message, status } }`. The one to handle in
 `unsupported_request` (422): the words named nothing to draw.
 
 ## Good to know
+
+- Drawings come as one group per part, and `SvgView` tags each with its name: `<g data-part="wheel rim">`. Use `getParts(el)` or CSS like `[data-part="basket"]` to recolour, animate or make parts clickable. Diagrams, charts and maps do not have these groups; they use real `<text>` instead.
 
 - The words pick the kind of picture: say "bar chart of...", "flowchart of...", "map of..." or you get a drawing.
 - `labels`, `language` work on drawings only; `photo` on drawings and diagrams. Both are best effort.
