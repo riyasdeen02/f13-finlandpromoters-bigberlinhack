@@ -12,12 +12,33 @@ import { parseNotes } from "@/lib/music/notes";
 import type { Tune } from "@/lib/music/types";
 import { useVoice } from "@/lib/voice/client";
 
-const BPM = 110;
 const BEATS = 16;
 const GRID = 0.5; // recorded hits snap to half beats
-const BEAT_MS = 60_000 / BPM;
 const MAX_PLAYERS = 4;
 const STARTERS = ["a harp", "a drum kit", "a red bicycle", "a row of eight glass bottles", "a dragon breathing fire"];
+
+/**
+ * A typed drum pattern: the key letters shown on the player, played in order.
+ * "Z" is one beat, "Z/" half a beat, "ZC/" two parts at once, "-" a rest.
+ */
+function beatHits(text: string, made: Instrument): Hit[] | null {
+  const hits: Hit[] = [];
+  let t = 0;
+  for (const token of text.trim().split(/[\s,|]+/).filter(Boolean)) {
+    const rest = /^(-+)(\/?)$/.exec(token);
+    const m = /^([a-z;']+)(_*|\/)(\.?)$/i.exec(token);
+    if (!rest && !m) return null;
+    if (t < BEATS && m) {
+      for (const letter of m[1].toLowerCase()) {
+        const key = made.byLetter.get(letter);
+        if (!key) return null;
+        hits.push(key.kind === "pitched" ? { t, midi: key.midi } : { t, part: key.part });
+      }
+    }
+    t += rest ? (rest[2] ? 0.5 : rest[1].length) : (m![2] === "/" ? 0.5 : 2 ** m![2].length) * (m![3] ? 1.5 : 1);
+  }
+  return hits.length ? hits : null;
+}
 
 /** One recorded hit: when in the loop, and either a melody note or a percussion part. */
 interface Hit {
@@ -46,11 +67,13 @@ export function Band() {
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
   const [real, setReal] = useState(false);
+  const [bpm, setBpm] = useState(110);
 
   const engine = useRef<Engine | null>(null);
   const instruments = useRef(new Map<number, Instrument>());
   const live = useRef({ tracks, active, recording, playing });
   const startedAt = useRef(0);
+  const beatMs = useRef(60_000 / 110);
   const nextId = useRef(1);
 
   const getEngine = useCallback(() => (engine.current ??= new Engine()), []);
@@ -59,7 +82,7 @@ export function Band() {
     live.current = { tracks, active, recording, playing };
   });
 
-  const position = () => (((performance.now() - startedAt.current) / BEAT_MS) % BEATS + BEATS) % BEATS;
+  const position = () => (((performance.now() - startedAt.current) / beatMs.current) % BEATS + BEATS) % BEATS;
 
   // The loop: every few milliseconds, play whatever falls between the last look and now.
   useEffect(() => {
@@ -89,6 +112,15 @@ export function Band() {
     }, 20);
     return () => clearInterval(tick);
   }, [playing]);
+
+  /** Change the speed, keeping the loop at the same place. */
+  const speed = (next: number) => {
+    const value = Math.min(180, Math.max(60, next));
+    const at = position();
+    beatMs.current = 60_000 / value;
+    startedAt.current = performance.now() - at * beatMs.current;
+    setBpm(value);
+  };
 
   const start = () => {
     getEngine().wake();
@@ -164,6 +196,14 @@ export function Band() {
     const words = (spoken ?? tuneText).trim();
     if (!made || !words) return;
     setNote("");
+    if (/^beat:/i.test(words)) {
+      const hits = beatHits(words.replace(/^beat:/i, ""), made);
+      if (hits) {
+        change(active, { hits });
+        if (!playing) start();
+      } else setNote("That beat could not be read. Use the key letters shown on the player, like: beat: Z/ C/ X/ C/");
+      return;
+    }
     let tune: Tune | null = parseNotes(words);
     if (!tune) {
       setBusy(true);
@@ -292,6 +332,15 @@ export function Band() {
         >
           Real
         </button>
+        <div className="flex h-11 items-center border border-line" role="group" aria-label="Speed">
+          <button type="button" onClick={() => speed(bpm - 10)} aria-label="Slower" className="h-full w-9 hover:bg-fog">
+            −
+          </button>
+          <span className="w-20 text-center text-sm tabular-nums">{bpm} bpm</span>
+          <button type="button" onClick={() => speed(bpm + 10)} aria-label="Faster" className="h-full w-9 hover:bg-fog">
+            +
+          </button>
+        </div>
         <ol aria-label="Beat" className="flex gap-1">
           {Array.from({ length: BEATS }, (_, i) => (
             <li
@@ -353,7 +402,7 @@ export function Band() {
               id="band-tune"
               value={tuneText}
               onChange={(e) => setTuneText(e.target.value)}
-              placeholder="C E G E, or: a slow bass line"
+              placeholder="C E G E, or: a slow bass line, or: beat: Z/ C/ X/ C/"
               autoComplete="off"
               spellCheck={false}
               className="h-11 min-w-0 flex-1 border border-line px-3 text-base placeholder:text-mute focus:border-ink focus:outline-none"

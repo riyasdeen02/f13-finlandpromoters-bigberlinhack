@@ -10,7 +10,7 @@ Built for the Big Berlin Hack. Next.js 16, TypeScript, Tailwind 4.
 | --- | --- |
 | **Play Anything** (`/`) | Type any object and play it. |
 | **Instruments** (`/instruments`) | The same stage, starting from real instruments: harp, kalimba, drum kit, piano keys, pan flute, guitar, trumpet. |
-| **Create** (`/create`) | Build a band of up to four objects. Pick one, press Record and play it; what you hit joins its loop. Add the next one on top. A player can also be given typed notes or a described tune. "Real" shows every player as its photo. |
+| **Create** (`/create`) | Build a band of up to four objects. Pick one, press Record and play it; what you hit joins its loop. Add the next one on top. A player can also be given typed notes, a described tune, or a typed drum pattern using its key letters (`beat: ZC/ C/ XC/ C/`). The speed is adjustable. "Real" shows every player as its photo. |
 | **Learn** (`/learn`) | Follow the lights: pick a song, the part to press next lights up and waits for you. Below it, "See how music works": ask any music question; Gemini turns it into a request Espresso draws well and writes a short explanation beside the picture. |
 
 ## What you can do on the stage
