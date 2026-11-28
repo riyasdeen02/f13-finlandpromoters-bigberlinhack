@@ -43,3 +43,6 @@ next-env.d.ts
 # espresso response cache
 /.cache/
 !.env.example
+
+# local Claude Code settings (hooks are machine-specific)
+.claude/settings.local.json

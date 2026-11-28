@@ -71,6 +71,8 @@ Materials inferred from names (a balloon floats, an anvil is heavy), weather and
 
 ## Design
 
+We use the Impeccable design skill for interface work. If it is not installed in this project yet, run `npx impeccable install --yes --project --providers=claude`, then run `/impeccable init` using the product description and the brand rules below as the context. Use it when building and polishing each tier's interface. Do not commit `.claude/settings.local.json`.
+
 Follow F13's own site (https://www.f13.com): modern, minimal, mostly black on white with one yellow accent, and generous empty space. The stage is the product, so the interface should almost disappear around it.
 
 - Colours: background `#ffffff`, text `#000000`, accent `#ffcf22` (hover `#ffdc5e`), greys `#595959`, `#8c8c8c`, `#bfbfbf`, `#d9d9d9`, `#f0f0f0`, `#f5f5f5`, near-black `#222222`, success `#0abc39`, error `#ff1f17`.
