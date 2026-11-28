@@ -36,7 +36,7 @@ const SONGS = [
   { name: "Frère Jacques", notes: "C D E C C D E C E F G_ E F G_" },
 ];
 
-const DIAGRAMS = ["the circle of fifths", "notes on a piano keyboard, labelled", "how a guitar makes sound", "the parts of a violin, labelled"];
+const QUESTIONS = ["the circle of fifths", "how a guitar makes sound", "what is a C major chord", "how does the ear hear music", "how loud are different instruments", "how is a pop song built"];
 const HUM_SECONDS = 8;
 
 type Stage = "idle" | "drawing" | "tuning" | "ready" | "failed";
@@ -70,7 +70,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
   const [tuneNote, setTuneNote] = useState("");
   const [hearing, setHearing] = useState("");
   const [follow, setFollow] = useState<{ name: string; at: number; total: number } | null>(null);
-  const [diagram, setDiagram] = useState<{ ask: string; svg: string; busy: boolean; problem: string }>({ ask: "", svg: "", busy: false, problem: "" });
+  const [diagram, setDiagram] = useState({ ask: "", svg: "", title: "", caption: "", busy: false, problem: "" });
 
   const pending = useRef<Tune | null>(null);
   const performRef = useRef<(song: Tune) => void>(() => {});
@@ -334,15 +334,34 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
     };
   });
 
+  /** A music question: Gemini turns it into something Espresso draws well, and explains the picture. */
   const askDiagram = async (ask: string) => {
-    const request = ask.trim();
-    if (!request) return;
-    setDiagram({ ask: request, svg: "", busy: true, problem: "" });
+    const question = ask.trim();
+    if (!question) return;
+    setDiagram({ ask: question, svg: "", title: "", caption: "", busy: true, problem: "" });
+    let plan = { request: question, title: question, caption: "" };
     try {
-      const out = await draw({ request });
-      setDiagram({ ask: request, svg: out.svg, busy: false, problem: "" });
+      const response = await fetch("/api/explain", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ask: question }),
+      });
+      if (response.ok) plan = await response.json();
+    } catch {
+      // No plan: ask Espresso with the question as typed.
+    }
+    try {
+      const out = await draw({ request: plan.request }).catch(() => draw({ request: question }));
+      setDiagram({ ask: question, svg: out.svg, title: plan.title, caption: plan.caption, busy: false, problem: "" });
     } catch (e) {
-      setDiagram({ ask: request, svg: "", busy: false, problem: e instanceof Error ? e.message : "That could not be drawn." });
+      setDiagram({
+        ask: question,
+        svg: "",
+        title: "",
+        caption: "",
+        busy: false,
+        problem: e instanceof Error ? e.message : "That could not be drawn.",
+      });
     }
   };
 
@@ -474,7 +493,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
   const diagramPanel = (
     <section aria-labelledby="diagram-h" className="mt-12 border-t border-line pt-8">
       <h2 id="diagram-h" className="text-sm font-medium">
-        Ask for a music diagram
+        See how music works
       </h2>
       <form
         className="mt-2 flex gap-2"
@@ -484,13 +503,13 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
         }}
       >
         <label htmlFor="diagram" className="sr-only">
-          What the diagram should show
+          A question about music
         </label>
         <input
           id="diagram"
           value={diagram.ask}
           onChange={(e) => setDiagram((d) => ({ ...d, ask: e.target.value }))}
-          placeholder="the circle of fifths"
+          placeholder="why do minor keys sound sad"
           autoComplete="off"
           className="h-11 min-w-0 flex-1 border border-line px-3 text-base placeholder:text-mute focus:border-ink focus:outline-none"
         />
@@ -499,11 +518,11 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
           disabled={diagram.busy || !diagram.ask.trim()}
           className="h-11 shrink-0 bg-ink px-5 font-medium text-paper hover:bg-coal active:translate-y-px disabled:bg-fog disabled:text-mute"
         >
-          {diagram.busy ? "Drawing" : "Draw"}
+          {diagram.busy ? "Drawing" : "Show me"}
         </button>
       </form>
       <ul className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-sm text-mute">
-        {DIAGRAMS.map((ask) => (
+        {QUESTIONS.map((ask) => (
           <li key={ask}>
             <button
               type="button"
@@ -517,13 +536,20 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       </ul>
       {diagram.problem && (
         <p role="alert" className="mt-4 text-sm text-bad">
-          {diagram.problem} Ask for something a textbook would draw.
+          {diagram.problem} Ask it another way.
         </p>
       )}
+      {diagram.busy && <p className="mt-5 text-sm text-mute motion-safe:animate-pulse">Working out the best picture for that.</p>}
       {diagram.svg && (
-        <div className="mt-5 border border-line">
-          <SvgView svg={diagram.svg} className="aspect-[3/2] w-full p-[4%]" />
-        </div>
+        <figure className="mt-5 grid gap-5 md:grid-cols-[1fr_18rem] md:gap-8">
+          <div className="border border-line">
+            <SvgView svg={diagram.svg} className="aspect-[3/2] w-full p-[4%]" />
+          </div>
+          <figcaption>
+            <h3 className="text-xl font-medium tracking-[-0.02em]">{diagram.title}</h3>
+            {diagram.caption && <p className="mt-2 text-mute">{diagram.caption}</p>}
+          </figcaption>
+        </figure>
       )}
     </section>
   );

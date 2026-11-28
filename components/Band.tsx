@@ -42,6 +42,7 @@ export function Band() {
   const [tuneText, setTuneText] = useState("");
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  const [real, setReal] = useState(false);
 
   const engine = useRef<Engine | null>(null);
   const instruments = useRef(new Map<number, Instrument>());
@@ -263,6 +264,16 @@ export function Band() {
           <span aria-hidden className={`size-2.5 rounded-full ${recording ? "bg-bad" : "bg-ink"}`} />
           {recording ? "Recording" : "Record"}
         </button>
+        <button
+          type="button"
+          onClick={() => setReal((r) => !r)}
+          disabled={tracks.length === 0}
+          aria-pressed={real}
+          title="Show each player as a photo"
+          className="h-11 border border-ink px-4 font-medium hover:bg-fog active:translate-y-px disabled:border-line disabled:text-mute aria-pressed:bg-accent"
+        >
+          Real
+        </button>
         <ol aria-label="Beat" className="flex gap-1">
           {Array.from({ length: BEATS }, (_, i) => (
             <li
@@ -287,6 +298,7 @@ export function Band() {
               key={track.id}
               track={track}
               active={track.id === active}
+              real={real}
               getEngine={getEngine}
               onSelect={() => setActive(track.id)}
               onInstrument={(made) => {
@@ -342,6 +354,7 @@ export function Band() {
 function Tile({
   track,
   active,
+  real,
   getEngine,
   onSelect,
   onInstrument,
@@ -352,6 +365,7 @@ function Tile({
 }: {
   track: Track;
   active: boolean;
+  real: boolean;
   getEngine: () => Engine;
   onSelect: () => void;
   onInstrument: (made: Instrument | null) => void;
@@ -364,6 +378,14 @@ function Tile({
   const [state, setState] = useState<"drawing" | "tuning" | "ready" | "failed">("drawing");
   const [problem, setProblem] = useState("");
   const calls = useRef({ onInstrument, onUser });
+  const made = useRef<Instrument | null>(null);
+  const photo = useRef("");
+  const realRef = useRef(real);
+
+  useEffect(() => {
+    realRef.current = real;
+    made.current?.glow(real ? 1 : 0);
+  }, [real]);
 
   useEffect(() => {
     calls.current = { onInstrument, onUser };
@@ -371,9 +393,12 @@ function Tile({
 
   useEffect(() => {
     let gone = false;
-    draw({ request: track.object })
+    // The photo comes with the drawing, so "Real" can show it.
+    draw({ request: track.object, photo: true })
       .then((out) => {
-        if (!gone) setSvg(out.svg);
+        if (gone) return;
+        photo.current = out.photo?.dataUrl ?? "";
+        setSvg(out.svg);
       })
       .catch((e) => {
         if (gone) return;
@@ -395,6 +420,11 @@ function Tile({
         return;
       }
       const { instrument, design } = built;
+      made.current = instrument;
+      if (photo.current) {
+        instrument.setPhoto(photo.current, el);
+        instrument.glow(realRef.current ? 1 : 0);
+      }
       calls.current.onInstrument(instrument);
       instrument.listen(el, (key) => calls.current.onUser(key));
       if (design.samples) for (const v of design.voices) void instrument.loadSound(v.part);

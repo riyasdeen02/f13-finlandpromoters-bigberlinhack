@@ -10,8 +10,8 @@ Built for the Big Berlin Hack. Next.js 16, TypeScript, Tailwind 4.
 | --- | --- |
 | **Play Anything** (`/`) | Type any object and play it. |
 | **Instruments** (`/instruments`) | The same stage, starting from real instruments: harp, kalimba, drum kit, piano keys, pan flute, guitar, trumpet. |
-| **Create** (`/create`) | Build a band of up to four objects. Pick one, press Record and play it; what you hit joins its loop. Add the next one on top. A player can also be given typed notes or a described tune. |
-| **Learn** (`/learn`) | Follow the lights: pick a song, the part to press next lights up and waits for you. Below it, ask Espresso for any music diagram. |
+| **Create** (`/create`) | Build a band of up to four objects. Pick one, press Record and play it; what you hit joins its loop. Add the next one on top. A player can also be given typed notes or a described tune. "Real" shows every player as its photo. |
+| **Learn** (`/learn`) | Follow the lights: pick a song, the part to press next lights up and waits for you. Below it, "See how music works": ask any music question; Gemini turns it into a request Espresso draws well and writes a short explanation beside the picture. |
 
 ## What you can do on the stage
 
@@ -38,7 +38,8 @@ Behind an HTTP proxy, start Node with `NODE_USE_ENV_PROXY=1`.
 2. `POST /api/design` sends the part names to Gemini, which picks 2 to 5 playable parts, marks one as the melody, and writes a sound description for each (`app/api/design/route.ts`).
 3. `GET /api/sound` turns each description into a short MP3 with ElevenLabs (`lib/sound/server.ts`).
 4. In the browser, `lib/music/instrument.ts` turns every piece of the melody part into a key: long or large pieces sound low, equal pieces run left to right. The recorded sound's own pitch is detected (`lib/music/pitch.ts`) and it is sped up or slowed down per note.
-5. `POST /api/tune` asks Gemini for a melody from a description. Typed notes and hummed tunes are handled in the browser (`lib/music/notes.ts`).
+5. `POST /api/explain` has Gemini rewrite a music question into the short textbook wording or the fully listed chart that Espresso needs.
+6. `POST /api/tune` asks Gemini for a melody from a description. Typed notes and hummed tunes are handled in the browser (`lib/music/notes.ts`).
 
 Everything the three services return is cached on disk in `.cache/`, so a repeated object is instant. Run through your demo objects once beforehand.
 

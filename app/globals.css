@@ -57,6 +57,7 @@ textarea {
 }
 .stage .photo {
   pointer-events: none;
+  transition: opacity 400ms var(--ease-out-expo);
 }
 /* A struck or held part: a yellow copy drawn above the drawing and the photo. */
 .stage .lit path {
