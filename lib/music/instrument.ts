@@ -143,6 +143,8 @@ export class Instrument {
       else this.beats.push(keys[0]);
     }
 
+    this.adopt(svg);
+
     // Home row plays the melody (spread evenly if there are more pieces than letters), bottom row the beats.
     const span = Math.min(MELODY_KEYS.length, this.melody.length);
     for (let i = 0; i < span; i++) {
@@ -171,6 +173,36 @@ export class Instrument {
       key.el.dataset.letter = letter;
     }
     svg.append(this.overlay);
+  }
+
+  /**
+   * A drum is drawn as a head, a shell and a rim, but only the head was chosen as playable.
+   * Parts that share the first word of a playable part's name ("tom rim" with "tom drumhead")
+   * join its nearest key, so hitting any of them sounds. Stands and fittings are left out.
+   */
+  private adopt(svg: SVGSVGElement) {
+    const fittings = /\b(stand|leg|rod|clamp|foot|mount|post|bracket|pedal|screw|bolt|nut|strap)\b/;
+    const owners = [...this.voices.values()].map((running) => ({
+      running,
+      word: running.voice.part.toLowerCase().split(" ")[0],
+    }));
+    for (const el of svg.querySelectorAll<SVGGElement>("g[data-part]")) {
+      if (this.byEl.has(el)) continue;
+      const name = (el.dataset.part ?? "").toLowerCase();
+      if (fittings.test(name)) continue;
+      const owner = owners.find((o) => o.word.length > 2 && name.split(" ")[0] === o.word);
+      if (!owner) continue;
+      const box = el.getBBox();
+      const cx = box.x + box.width / 2;
+      const cy = box.y + box.height / 2;
+      let best = owner.running.keys[0];
+      for (const key of owner.running.keys) {
+        if (Math.hypot(key.cx - cx, key.cy - cy) < Math.hypot(best.cx - cx, best.cy - cy)) best = key;
+      }
+      best.els.push(el);
+      el.dataset.key = best.kind;
+      this.byEl.set(el, best);
+    }
   }
 
   private mark(key: Key, text: string) {
@@ -267,8 +299,8 @@ export class Instrument {
     if (!running) return false;
     const { voice } = running;
     try {
-      const buffer = await this.engine.load(
-        `/api/sound?t=${encodeURIComponent(voice.sound)}&s=${voice.seconds}`,
+      const buffer = this.engine.tidy(
+        await this.engine.load(`/api/sound?t=${encodeURIComponent(voice.sound)}&s=${voice.seconds}`),
       );
       running.buffer = buffer;
       if (voice.kind === "pitched") {

@@ -31,6 +31,28 @@ export class Engine {
     return this.ctx.decodeAudioData(await response.arrayBuffer());
   }
 
+  /**
+   * Generated sounds arrive at very different volumes, some with a pause before they start.
+   * Cut the pause and bring every sound up to the same peak level.
+   */
+  tidy(buffer: AudioBuffer): AudioBuffer {
+    const first = buffer.getChannelData(0);
+    let peak = 0;
+    for (let i = 0; i < first.length; i++) peak = Math.max(peak, Math.abs(first[i]));
+    if (peak < 1e-4) return buffer;
+    let start = 0;
+    while (start < first.length && Math.abs(first[start]) < peak * 0.03) start++;
+    start = Math.max(0, start - Math.floor(buffer.sampleRate * 0.004));
+    const gain = Math.min(60, 0.9 / peak);
+    const out = this.ctx.createBuffer(buffer.numberOfChannels, buffer.length - start, buffer.sampleRate);
+    for (let c = 0; c < buffer.numberOfChannels; c++) {
+      const from = buffer.getChannelData(c);
+      const to = out.getChannelData(c);
+      for (let i = 0; i < to.length; i++) to[i] = from[start + i] * gain;
+    }
+    return out;
+  }
+
   /** Play a recorded sound, faster or slower to change its pitch. */
   sample(buffer: AudioBuffer, rate = 1, gain = 1) {
     if (this.live > 24) return;
