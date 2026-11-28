@@ -10,6 +10,16 @@ Working name: **Stage**. You describe a scenario in words ("a dragon lands on a 
 
 The feeling to aim for: a toy box where anything you can name exists and behaves.
 
+## Before you start: environment
+
+Set up the environment yourself and check it before writing code.
+
+1. Run `npm install`.
+2. Keys live in `.env.local` (and `.env` for ElevenLabs). Both are gitignored. Do not print them, commit them, or copy them into any other file.
+3. If `.env.local` is missing, copy `.env.example` to `.env.local` and ask us for the Espresso key. Do not continue without it.
+4. Check the Espresso key works: start the app with `npm run dev` and send `curl -s localhost:3000/api/draw -H 'Content-Type: application/json' -d '{"request":"a red bicycle"}'`. An SVG means it is good; `invalid_api_key` means the 48-hour key has expired and we need to give you a new one.
+5. `ANTHROPIC_API_KEY` and `ELEVENLABS_API_KEY` are optional. Tell us which of them you found, so we know which features will use their fallback.
+
 ## What already exists in this repo (reuse it)
 
 - Next.js 16, TypeScript, Tailwind 4. Read `AGENTS.md` first: this Next.js version differs from older ones, and the relevant guides are in `node_modules/next/dist/docs/`.
