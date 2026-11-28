@@ -1,5 +1,5 @@
-import { Playground } from "@/components/Playground";
+import { Explorer } from "@/components/Explorer";
 
 export default function Page() {
-  return <Playground />;
+  return <Explorer />;
 }

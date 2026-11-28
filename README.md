@@ -15,6 +15,14 @@ Behind an HTTP proxy, start Node with `NODE_USE_ENV_PROXY=1`.
 
 The key lasts 48 hours. Get a new one from the F13 page with the same email.
 
+## Pages
+
+| Page | What it is |
+| --- | --- |
+| `/` | **Take Anything Apart** - type a thing or a short story (one page per sentence). Tap a part to pick it, drag it, paint it, remove it, take the whole drawing apart, or "Look inside" to get a new drawing of just that part. |
+| `/game` | **Piece by Piece** - a drawing appears one part at a time; guess it early for more points. Has shareable challenge links. |
+| `/playground` | Raw test page for the API options. |
+
 ## What is here
 
 | Path | What it does |
@@ -24,7 +32,9 @@ The key lasts 48 hours. Get a new one from the F13 page with the same email.
 | `lib/espresso/client.ts` | Browser `draw()` and the `useDraw()` hook. |
 | `lib/espresso/svg.ts` | `sanitizeSvg`, `getParts`, `svgToDataUrl`, `downloadSvg`. |
 | `components/SvgView.tsx` | Puts a drawing in the page as real DOM. `onReady` gives the live `<svg>` to style, animate or make clickable. |
-| `components/Playground.tsx` | Test page at `/`: prompt, labels, language, photo fade, download. Replace with the real app. |
+| `components/Explorer.tsx` | The take-apart and story page. |
+| `components/Game.tsx`, `lib/game/rounds.ts` | The guessing game and its rounds. |
+| `components/Playground.tsx` | Test page: prompt, labels, language, photo fade, download. |
 | `lib/espresso/types.ts` | Shared types and the 55 language codes. |
 
 ## Use it
@@ -65,6 +75,7 @@ Errors come back as `{ error: { code, message, status } }`. The one to handle in
 
 - The words pick the kind of picture: say "bar chart of...", "flowchart of...", "map of..." or you get a drawing.
 - `labels`, `language` work on drawings only; `photo` on drawings and diagrams. Both are best effort.
+- The same words always give the same picture. There is no "another version"; change the words.
 - Nothing is remembered between calls. To change a picture, send the whole request again in other words.
 - Drawings can take a while. The cache makes repeat prompts instant, which helps for demos. `ESPRESSO_CACHE=off` turns it off.
 - On a serverless host the disk cache is skipped silently and the rate limiter is per instance.
