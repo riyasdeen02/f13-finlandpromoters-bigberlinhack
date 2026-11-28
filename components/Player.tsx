@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Nav } from "@/components/Nav";
+import { Recorder } from "@/components/Recorder";
+import { VoiceButton } from "@/components/VoiceButton";
 import { SvgView } from "@/components/SvgView";
 import { draw } from "@/lib/espresso/client";
 import { Engine } from "@/lib/music/engine";
@@ -9,6 +11,7 @@ import { analyseHum } from "@/lib/music/hum";
 import { ftom, noteName, parseNotes, tuneToText } from "@/lib/music/notes";
 import { detectPitch } from "@/lib/music/pitch";
 import type { Design, Tune } from "@/lib/music/types";
+import { useVoice } from "@/lib/voice/client";
 
 export type Mode = "play" | "instruments" | "learn";
 
@@ -368,8 +371,8 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
     }
   };
 
-  const playTyped = async () => {
-    const words = tuneText.trim();
+  const playTyped = async (spoken?: string) => {
+    const words = (spoken ?? tuneText).trim();
     if (!words) return;
     setTuneNote("");
     const typed = parseNotes(words);
@@ -481,6 +484,15 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       setGuess("It could not guess this time.");
     }
   };
+
+  // Speaking does what typing does: name a thing, ask for a tune, or (in Learn) ask a question.
+  const voice = useVoice(mode, (heard) => {
+    if (heard.action === "draw") make(heard.text);
+    else if (heard.action === "tune") {
+      setTuneText(heard.text);
+      playTyped(heard.text);
+    } else if (heard.action === "ask") askDiagram(heard.text);
+  });
 
   const status =
     stage === "drawing"
@@ -758,6 +770,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
             className={`mt-1 w-full border-b border-ink bg-transparent pb-2 font-medium tracking-[-0.03em] placeholder:text-ash focus:outline-none text-3xl md:text-5xl`}
           />
         </div>
+        <VoiceButton state={voice.state} onClick={voice.toggle} className="size-12 md:size-14" />
         <button
           type="submit"
           disabled={stage === "drawing" || !text.trim()}
@@ -781,7 +794,11 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
         ))}
       </ul>
 
-      <section className="relative mt-6 border border-line" aria-label="Instrument">
+      <p aria-live="polite" className="mt-2 min-h-5 text-sm text-mute">
+        {voice.state === "listening" ? "Listening. Say what to play, or ask for a tune." : voice.state === "thinking" ? "Working out what you said." : voice.note}
+      </p>
+
+      <section className="relative mt-2 border border-line" aria-label="Instrument">
         <div className="relative aspect-[4/3] w-full touch-none select-none sm:aspect-auto sm:h-[min(54vh,34rem)]">
           {svg && (
             <div className="stage absolute inset-0" data-hints={hints ? "" : undefined}>
@@ -863,6 +880,12 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
             </li>
           ))}
         </ul>
+      )}
+
+      {stage === "ready" && (
+        <div className="mt-4">
+          <Recorder getEngine={getEngine} name={object} />
+        </div>
       )}
 
       {stage === "ready" && (

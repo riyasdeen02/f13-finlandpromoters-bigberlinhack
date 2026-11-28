@@ -18,6 +18,8 @@ Built for the Big Berlin Hack. Next.js 16, TypeScript, Tailwind 4.
 - **Play it**: tap a part, hold it to keep the note sounding, or press and sweep across several. Every strike lights the part, shakes it, and shows a ring and the note name.
 - **Keyboard**: the home row (`A S D F ...`) plays the melody part and the bottom row (`Z X C ...`) the beats. Letter badges on the drawing and the key strip under it show which key plays what; "Show keys" hides the badges.
 - **Let it play a tune**: type notes (`C E G_ - A`; `_` doubles a note, `/` halves it), describe one ("a sleepy lullaby"), or hum into the microphone. A hummed tune is written back as notes so it can be corrected.
+- **Speak**: the microphone button beside the main box on every tab. Say what to draw ("draw me a harp"), ask for a tune ("play twinkle twinkle"), ask a question in Learn, or say "add a drum kit", "play" or "stop" in Create. It stops listening when you stop talking. Needs `GEMINI_API_KEY`.
+- **Record audio**: records what the app plays (never the microphone), plays it back, and downloads it as an MP3.
 - **Watch it turn real**: the louder and longer you play, the more the drawing fades into its photo.
 
 ## Run
@@ -39,7 +41,8 @@ Behind an HTTP proxy, start Node with `NODE_USE_ENV_PROXY=1`.
 3. `GET /api/sound` turns each description into a short MP3 with ElevenLabs (`lib/sound/server.ts`).
 4. In the browser, `lib/music/instrument.ts` turns every piece of the melody part into a key: long or large pieces sound low, equal pieces run left to right. The recorded sound's own pitch is detected (`lib/music/pitch.ts`) and it is sped up or slowed down per note.
 5. `POST /api/explain` has Gemini rewrite a music question into the short textbook wording or the fully listed chart that Espresso needs.
-6. `POST /api/tune` asks Gemini for a melody from a description. Typed notes are parsed in the browser (`lib/music/notes.ts`). A hummed tune is recorded, then analysed as a whole in the browser with no model (`lib/music/hum.ts`): pitch every 10 ms, octave repair, note splitting, correction for the singer's own tuning, and beat estimation. "Guess the tune" optionally sends the resulting notes to Gemini to name a well-known melody and fix small slips.
+6. `POST /api/listen` sends a short spoken recording to Gemini, which returns what was said and what to do (`lib/voice/client.ts`).
+7. `POST /api/tune` asks Gemini for a melody from a description. Typed notes are parsed in the browser (`lib/music/notes.ts`). A hummed tune is recorded, then analysed as a whole in the browser with no model (`lib/music/hum.ts`): pitch every 10 ms, octave repair, note splitting, correction for the singer's own tuning, and beat estimation. "Guess the tune" optionally sends the resulting notes to Gemini to name a well-known melody and fix small slips.
 
 Everything the three services return is cached on disk in `.cache/`, so a repeated object is instant. Run through your demo objects once beforehand.
 

@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Nav } from "@/components/Nav";
+import { Recorder } from "@/components/Recorder";
+import { VoiceButton } from "@/components/VoiceButton";
 import { SvgView } from "@/components/SvgView";
 import { draw } from "@/lib/espresso/client";
 import { buildInstrument } from "@/lib/music/build";
@@ -8,6 +10,7 @@ import { Engine } from "@/lib/music/engine";
 import type { Instrument, Key } from "@/lib/music/instrument";
 import { parseNotes } from "@/lib/music/notes";
 import type { Tune } from "@/lib/music/types";
+import { useVoice } from "@/lib/voice/client";
 
 const BPM = 110;
 const BEATS = 16;
@@ -156,9 +159,9 @@ export function Band() {
   }, [onUser]);
 
   /** Lay a tune across the selected player's loop. */
-  const fill = async () => {
+  const fill = async (spoken?: string) => {
     const made = instruments.current.get(active);
-    const words = tuneText.trim();
+    const words = (spoken ?? tuneText).trim();
     if (!made || !words) return;
     setNote("");
     let tune: Tune | null = parseNotes(words);
@@ -192,6 +195,16 @@ export function Band() {
 
   const current = tracks.find((t) => t.id === active);
 
+  // Speaking: name a player to add, give the selected one a tune, or say play or stop.
+  const voice = useVoice("create", (heard) => {
+    if (heard.action === "draw") add(heard.text);
+    else if (heard.action === "tune") {
+      setTuneText(heard.text);
+      fill(heard.text);
+    } else if (heard.action === "play") start();
+    else if (heard.action === "stop") stop();
+  });
+
   return (
     <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-5 pb-10 md:px-10">
       <Nav />
@@ -218,6 +231,7 @@ export function Band() {
             className="mt-1 w-full border-b border-ink bg-transparent pb-2 text-3xl font-medium tracking-[-0.03em] placeholder:text-ash focus:outline-none md:text-5xl"
           />
         </div>
+        <VoiceButton state={voice.state} onClick={voice.toggle} className="size-12 md:size-14" />
         <button
           type="submit"
           disabled={!text.trim() || tracks.length >= MAX_PLAYERS}
@@ -242,7 +256,11 @@ export function Band() {
         ))}
       </ul>
 
-      <section aria-label="Loop" className="mt-6 flex flex-wrap items-center gap-x-4 gap-y-3 border-y border-line py-3">
+      <p aria-live="polite" className="mt-2 min-h-5 text-sm text-mute">
+        {voice.state === "listening" ? "Listening. Name a player, ask for a tune, or say play or stop." : voice.state === "thinking" ? "Working out what you said." : voice.note}
+      </p>
+
+      <section aria-label="Loop" className="mt-2 flex flex-wrap items-center gap-x-4 gap-y-3 border-y border-line py-3">
         <button
           type="button"
           onClick={playing ? stop : start}
@@ -262,7 +280,7 @@ export function Band() {
           className="flex h-11 items-center gap-2 border border-ink px-4 font-medium hover:bg-fog active:translate-y-px disabled:border-line disabled:text-mute aria-pressed:bg-accent"
         >
           <span aria-hidden className={`size-2.5 rounded-full ${recording ? "bg-bad" : "bg-ink"}`} />
-          {recording ? "Recording" : "Record"}
+          {recording ? "Recording loop" : "Record loop"}
         </button>
         <button
           type="button"
@@ -287,9 +305,15 @@ export function Band() {
             ? "Add a player to start."
             : recording
               ? `Play ${current?.object ?? ""} now. Everything you hit is added to its loop.`
-              : "Pick a player, press Record, and play it. Then add the next one on top."}
+              : "Pick a player, press Record loop, and play it. Then add the next one on top."}
         </p>
       </section>
+
+      {tracks.length > 0 && (
+        <div className="mt-4">
+          <Recorder getEngine={getEngine} name={tracks.map((t) => t.object).join(" and ")} />
+        </div>
+      )}
 
       {tracks.length > 0 && (
         <div className="mt-5 grid gap-4 sm:grid-cols-2">

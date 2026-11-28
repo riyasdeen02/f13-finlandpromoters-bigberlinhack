@@ -20,6 +20,13 @@ export class Engine {
     this.out.connect(squash).connect(this.analyser).connect(this.ctx.destination);
   }
 
+  /** Everything the app plays, as a stream that can be recorded. */
+  tap(): MediaStream {
+    const out = this.ctx.createMediaStreamDestination();
+    this.analyser.connect(out);
+    return out.stream;
+  }
+
   /** Browsers only allow sound after a tap or key press. */
   wake() {
     if (this.ctx.state === "suspended") void this.ctx.resume();

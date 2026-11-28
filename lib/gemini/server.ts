@@ -6,7 +6,11 @@ const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
  * Ask Gemini a question and get JSON back.
  * Returns null when there is no key or the call fails, so callers can fall back.
  */
-export async function askJson<T>(prompt: string): Promise<T | null> {
+export async function askJson<T>(
+  prompt: string,
+  /** A sound for Gemini to listen to, as base64. */
+  audio?: { mime: string; data: string },
+): Promise<T | null> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
   const model = process.env.GEMINI_MODEL || "gemini-flash-lite-latest";
@@ -15,7 +19,9 @@ export async function askJson<T>(prompt: string): Promise<T | null> {
       method: "POST",
       headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
       body: JSON.stringify({
-        contents: [{ parts: [{ text: prompt }] }],
+        contents: [
+          { parts: [...(audio ? [{ inlineData: { mimeType: audio.mime, data: audio.data } }] : []), { text: prompt }] },
+        ],
         generationConfig: { responseMimeType: "application/json", temperature: 0.8 },
       }),
       signal: AbortSignal.timeout(30_000),
