@@ -1,137 +1,105 @@
 @import "tailwindcss";
 
-/* F13 brand: black on white, one yellow, greys, square corners. */
-@theme inline {
-  --color-ink: #000000;
-  --color-coal: #222222;
-  --color-paper: #ffffff;
-  --color-mist: #f5f5f5;
-  --color-fog: #f0f0f0;
-  --color-line: #d9d9d9;
-  --color-ash: #bfbfbf;
-  --color-mute: #595959;
-  --color-accent: #ffcf22;
-  --color-accent-hi: #ffdc5e;
-  --color-bad: #c8140d;
-  --font-sans: "Helvetica Neue", Helvetica, Arial, sans-serif;
-  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
+/* Tokens from DESIGN.md (TOMO style reference). Flat, 0 radius, 1px black. */
+@theme {
+  --color-warm-linen: #eee2d4;
+  --color-press-black: #000000;
+  --color-paper-white: #ffffff;
+  --color-tape-gray: #efefef;
+  --color-tomo-red: #ff6347;
+
+  /* Recife substitute is DM Serif Display, loaded via next/font in layout. */
+  --font-display: var(--font-dm-serif), "Playfair Display", Georgia, serif;
+  --font-times: "Times New Roman", Times, serif;
+
+  --text-caption: 13px;
+  --text-caption--line-height: 1.2;
+  --text-body: 26px;
+  --text-body--line-height: 1.3;
+  --text-subheading: 32px;
+  --text-subheading--line-height: 1.3;
+  --text-display: 96px;
+  --text-display--line-height: 1;
+  --text-display--letter-spacing: -1.5px;
+
+  --spacing-6: 6px;
+  --spacing-13: 13px;
+  --spacing-75: 75px;
 }
 
-html {
-  color-scheme: light;
-  scrollbar-color: var(--color-ash) transparent;
-}
-
+/* Crumpled paper (Pexels). */
 body {
-  background: var(--color-paper);
-  color: var(--color-ink);
-  font-family: var(--font-sans);
-  font-feature-settings: "tnum" 0;
-  -webkit-font-smoothing: antialiased;
+  background: var(--color-paper-white) url("/paper.jpg?v=2") center / cover fixed;
+  color: var(--color-press-black);
+  font-family: var(--font-display);
 }
 
-::selection {
-  background: var(--color-accent);
-  color: var(--color-ink);
+/* Instruments glide smoothly between places (exponential ease-out), and pop in when added. */
+.instrument {
+  transition: transform 850ms cubic-bezier(0.16, 1, 0.3, 1);
+  will-change: transform;
 }
 
-:focus-visible {
-  outline: 2px solid var(--color-ink);
-  outline-offset: 2px;
+.instrument-enter {
+  animation: instrument-in 600ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
 }
 
-input,
-textarea {
-  caret-color: var(--color-ink);
-}
-
-/* The stage: parts that can be played react to being struck. */
-.stage g[data-key] {
-  cursor: pointer;
-  transform-box: fill-box;
-  transform-origin: center;
-}
-.stage g[data-key]:hover path {
-  fill: var(--color-accent-hi);
-  transition-duration: 120ms;
-}
-.stage .photo {
-  pointer-events: none;
-  transition: opacity 400ms var(--ease-out-expo);
-}
-/* A struck or held part: a yellow copy drawn above the drawing and the photo. */
-.stage .lit path {
-  fill: var(--color-accent);
-  stroke: var(--color-accent);
-  stroke-width: 3;
-  vector-effect: non-scaling-stroke;
-}
-.stage .next path {
-  fill: var(--color-accent);
-  stroke: var(--color-ink);
-  stroke-width: 2;
-  vector-effect: non-scaling-stroke;
-  animation: next-key 700ms ease-in-out infinite alternate;
-}
-@keyframes next-key {
-  to { fill: var(--color-ink); }
-}
-
-/* Drawn on top of the instrument: key letters, and a ring and note name for every strike. */
-.stage .overlay {
-  pointer-events: none;
-  font-family: var(--font-sans);
-  font-weight: 500;
-  text-anchor: middle;
-}
-.stage .badge rect {
-  fill: var(--color-ink);
-}
-.stage .badge text {
-  fill: var(--color-paper);
-}
-.stage:not([data-hints]) .badge {
-  display: none;
-}
-.stage .ring {
-  fill: none;
-  stroke: var(--color-ink);
-  stroke-width: 2;
-  vector-effect: non-scaling-stroke;
-  transform-box: fill-box;
-  transform-origin: center;
-  animation: ring 700ms var(--ease-out-expo) forwards;
-}
-.stage .note {
-  fill: var(--color-ink);
-  paint-order: stroke;
-  stroke: var(--color-paper);
-  stroke-width: 4;
-  vector-effect: non-scaling-stroke;
-  animation: note 800ms var(--ease-out-expo) forwards;
-}
-@keyframes ring {
-  from { transform: scale(0.3); opacity: 1; }
-  to { transform: scale(1.6); opacity: 0; }
-}
-@keyframes note {
-  from { transform: translateY(0); opacity: 1; }
-  to { transform: translateY(-9%); opacity: 0; }
-}
-
-/* Thin parts such as strings get a wider invisible area to hit. */
-.stage g[data-key] path {
-  pointer-events: all;
-  stroke-width: 10;
-}
-
-@keyframes draw-line {
-  from { transform: scaleX(0); }
-  to { transform: scaleX(1); }
+@keyframes instrument-in {
+  from {
+    opacity: 0;
+    transform: scale(0.6) rotate(-6deg);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .stage .next path {
+  .instrument {
+    transition: none;
+  }
+  .instrument-enter {
+    animation: none;
+  }
+}
+
+::selection {
+  background: var(--color-press-black);
+  color: var(--color-paper-white);
+}
+
+/* The add bar sits on a sheet of the same paper. */
+.paper {
+  background: var(--color-paper-white) url("/paper.jpg?v=2") center / cover;
+}
+
+/* Spotlight-style add bar: the studio fades back, the bar drops in. */
+.spotlight::backdrop {
+  background: rgb(255 255 255 / 0.55);
+  backdrop-filter: blur(6px);
+}
+
+.spotlight[open] {
+  animation: spotlight-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.spotlight[open]::backdrop {
+  animation: spotlight-fade 220ms ease-out;
+}
+
+@keyframes spotlight-in {
+  from {
+    opacity: 0;
+    transform: translateY(-8px) scale(0.97);
+  }
+}
+
+@keyframes spotlight-fade {
+  from {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spotlight[open],
+  .spotlight[open]::backdrop {
     animation: none;
   }
 }

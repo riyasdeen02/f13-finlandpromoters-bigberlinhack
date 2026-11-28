@@ -1,15 +1,21 @@
 import type { Metadata } from "next";
+import { DM_Serif_Display } from "next/font/google";
 import "./globals.css";
 
+const display = DM_Serif_Display({
+  subsets: ["latin"],
+  weight: "400",
+  variable: "--font-dm-serif",
+});
+
 export const metadata: Metadata = {
-  title: "Play Anything",
-  description: "Name anything. It gets drawn, then you play it.",
+  title: "Oddchestra",
 };
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className="h-full antialiased">
-      <body className="min-h-full flex flex-col">{children}</body>
+    <html lang="en" className={display.variable}>
+      <body>{children}</body>
     </html>
   );
 }

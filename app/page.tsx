@@ -1,5 +1,5 @@
-import { Player } from "@/components/Player";
+import Studio from "@/components/Studio";
 
-export default function Page() {
-  return <Player />;
+export default function Home() {
+  return <Studio />;
 }

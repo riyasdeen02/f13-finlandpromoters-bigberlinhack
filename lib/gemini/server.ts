@@ -8,8 +8,8 @@ const BASE = "https://generativelanguage.googleapis.com/v1beta/models";
  */
 export async function askJson<T>(
   prompt: string,
-  /** A sound for Gemini to listen to, as base64. */
-  audio?: { mime: string; data: string },
+  /** A sound or picture for Gemini to take in, as base64. */
+  media?: { mime: string; data: string },
 ): Promise<T | null> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
@@ -20,7 +20,7 @@ export async function askJson<T>(
       headers: { "x-goog-api-key": key, "Content-Type": "application/json" },
       body: JSON.stringify({
         contents: [
-          { parts: [...(audio ? [{ inlineData: { mimeType: audio.mime, data: audio.data } }] : []), { text: prompt }] },
+          { parts: [...(media ? [{ inlineData: { mimeType: media.mime, data: media.data } }] : []), { text: prompt }] },
         ],
         generationConfig: { responseMimeType: "application/json", temperature: 0.8 },
       }),
