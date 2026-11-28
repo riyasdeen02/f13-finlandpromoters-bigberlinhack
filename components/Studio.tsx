@@ -110,7 +110,7 @@ export default function Studio() {
     update(id, { name: thing, status: "drawing" });
     try {
       const drawing = await draw({ request: thing, photo: true });
-      update(id, { status: "ready", photo: drawing.photo?.dataUrl });
+      update(id, { status: "ready", svg: drawing.svg, photo: drawing.photo?.dataUrl });
     } catch (e) {
       update(id, { status: "failed", problem: e instanceof DrawError ? e.message : undefined });
     }

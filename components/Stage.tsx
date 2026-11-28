@@ -1,7 +1,8 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { arrangement } from "./arrangements";
+import { SvgView } from "./SvgView";
 
 export interface Instrument {
   id: string;
@@ -10,7 +11,9 @@ export interface Instrument {
   status: "looking" | "drawing" | "ready" | "failed";
   /** The picture the person took, shown until the drawing arrives. */
   snapshot?: string;
-  /** Espresso's photo (data: URL). */
+  /** Espresso's drawing (SVG source): what the instrument looks like on stage. */
+  svg?: string;
+  /** Espresso's photo that lies exactly over the drawing (data: URL). Kept hidden for now. */
   photo?: string;
   problem?: string;
 }
@@ -22,12 +25,28 @@ const STATUS_TEXT: Record<Instrument["status"], string> = {
   failed: "Could not draw this",
 };
 
-/** What fills an instrument's square: the drawn photo, or a stand-in while it is made. */
+/**
+ * The drawing as live SVG, like the main branch: its parts stay real elements that can be styled
+ * and struck. The photo sits exactly over it, hidden, ready to fade in as the instrument plays.
+ */
+function Drawing({ svg, photo }: { svg: string; photo?: string }) {
+  const [view, setView] = useState("0 0 1 1");
+  const onReady = useCallback((el: SVGSVGElement) => setView(el.getAttribute("viewBox") ?? "0 0 1 1"), []);
+  return (
+    <div className="relative size-full">
+      <SvgView svg={svg} className="stage absolute inset-0 p-[5%] mix-blend-multiply" onReady={onReady} />
+      {photo && (
+        <svg viewBox={view} aria-hidden className="pointer-events-none absolute inset-0 size-full p-[5%]">
+          <image href={photo} width="100%" height="100%" preserveAspectRatio="none" style={{ opacity: 0 }} />
+        </svg>
+      )}
+    </div>
+  );
+}
+
+/** What fills an instrument's square: the drawing, or a stand-in while it is made. */
 function Face({ item }: { item: Instrument }) {
-  if (item.photo) {
-    // eslint-disable-next-line @next/next/no-img-element -- data: URL from Espresso
-    return <img src={item.photo} alt="" draggable={false} className="size-full object-contain mix-blend-multiply" />;
-  }
+  if (item.svg) return <Drawing svg={item.svg} photo={item.photo} />;
   return (
     <div className="relative flex size-full items-center justify-center border border-press-black">
       {item.snapshot && (
