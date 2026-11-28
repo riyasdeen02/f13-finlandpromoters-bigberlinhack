@@ -8,8 +8,10 @@ export interface TrackNote {
   beat: number;
   /** Length in beats. */
   len: number;
-  /** MIDI note for melody and bass; drum row (see DRUM_ROWS) for rhythm. */
+  /** MIDI note for melody and bass; drum voice (index into DRUM_VOICES) for rhythm. */
   pitch: number;
+  /** How hard, 0 to 1. Missing means full: ghost notes are quiet, accents loud. */
+  vel?: number;
 }
 
 /** Every track loops over four bars of 4/4. */
@@ -34,10 +36,31 @@ export interface Song {
   parts: Record<Role, Track>;
 }
 
-export const DRUM_ROWS = ["Kick", "Snare", "Hat"] as const;
-const KICK = 0;
-const SNARE = 1;
-const HAT = 2;
+/**
+ * Every drum sound a beat can use. The register says where it sits (low, mid, high): when the
+ * object's own sounds are wired in, low voices go to its big or low parts and high ones to its
+ * small or bright parts, several voices sharing a part when it has fewer parts than the beat.
+ */
+export const DRUM_VOICES = [
+  { id: "kick", label: "Kick", register: "low" },
+  { id: "snare", label: "Snare", register: "mid" },
+  { id: "hat", label: "Hat", register: "high" },
+  { id: "open", label: "Open hat", register: "high" },
+  { id: "clap", label: "Clap", register: "mid" },
+  { id: "rim", label: "Rim", register: "mid" },
+  { id: "shaker", label: "Shaker", register: "high" },
+  { id: "tomLow", label: "Low tom", register: "low" },
+  { id: "tomHigh", label: "High tom", register: "mid" },
+  { id: "conga", label: "Conga", register: "mid" },
+  { id: "cowbell", label: "Cowbell", register: "high" },
+  { id: "crash", label: "Crash", register: "high" },
+  { id: "ride", label: "Ride", register: "high" },
+] as const;
+export type DrumVoice = (typeof DRUM_VOICES)[number]["id"];
+export const voiceIndex = (id: DrumVoice) => DRUM_VOICES.findIndex((v) => v.id === id);
+const KICK = voiceIndex("kick");
+const SNARE = voiceIndex("snare");
+const HAT = voiceIndex("hat");
 
 const hits = (pitch: number, beats: number[]) => beats.map((beat) => ({ beat, len: 0.25, pitch }));
 /** A pattern of `length` beats, repeated to fill the loop. */
@@ -121,6 +144,151 @@ export const SONGS: Song[] = [
     },
   },
 ];
+
+/** A genre groove for rhythm instruments, with the tempo it feels right at. */
+export interface Beat {
+  id: string;
+  name: string;
+  bpm: number;
+  track: Track;
+}
+
+/**
+ * One bar of drums: when each voice hits, in quarter-note beats (16ths and 32nds allowed).
+ * A hit can be [beat, vel] for ghost notes and accents.
+ */
+type Bar = Partial<Record<DrumVoice, (number | [number, number])[]>>;
+
+/** Four bars: the groove three times, then a variation so the loop does not feel stiff. */
+function groove(main: Bar, last: Bar = main): Track {
+  const notes: TrackNote[] = [];
+  [main, main, main, last].forEach((bar, i) => {
+    for (const [voice, hits] of Object.entries(bar) as [DrumVoice, Bar[DrumVoice]][]) {
+      for (const hit of hits ?? []) {
+        const [b, vel] = typeof hit === "number" ? [hit, undefined] : hit;
+        notes.push({ beat: i * 4 + b, len: 0.25, pitch: voiceIndex(voice), vel });
+      }
+    }
+  });
+  return { kind: "drums", notes };
+}
+
+/** Quiet versions of some hits: ghost notes. */
+const ghost = (beats: number[]): [number, number][] => beats.map((b) => [b, 0.35]);
+
+const EIGHTHS = [0, 0.5, 1, 1.5, 2, 2.5, 3, 3.5];
+const SIXTEENTHS = Array.from({ length: 16 }, (_, i) => i / 4);
+
+const OFFBEATS = [0.5, 1.5, 2.5, 3.5];
+const BETWEEN = [0.25, 0.75, 1.25, 1.75, 2.25, 2.75, 3.25, 3.75];
+
+export const BEATS: Beat[] = [
+  {
+    id: "reggaeton",
+    name: "Reggaeton",
+    bpm: 95,
+    // Dembow: kick on every beat, snare and rim on the "and-a", shaker 16ths, a conga answer.
+    track: groove(
+      {
+        kick: [0, 1, 2, 3],
+        snare: [0.75, 1.5, 2.75, 3.5],
+        rim: ghost([0.25, 2.25]),
+        hat: EIGHTHS,
+        shaker: ghost(SIXTEENTHS),
+        conga: [1.75, 3.75],
+      },
+      {
+        kick: [0, 1, 2, 3],
+        snare: [0.75, 1.5, 2.75, 3, 3.25, 3.5, 3.75],
+        hat: [0, 0.5, 1, 1.5, 2, 2.5],
+        shaker: ghost(SIXTEENTHS.slice(0, 12)),
+        tomHigh: [3.5],
+        tomLow: [3.75],
+      },
+    ),
+  },
+  {
+    id: "house",
+    name: "House",
+    bpm: 124,
+    // Four on the floor, clap on 2 and 4, open hats on the off-beats, a shaker and a ride.
+    track: groove(
+      { kick: [0, 1, 2, 3], clap: [1, 3], hat: BETWEEN, open: OFFBEATS, shaker: ghost(SIXTEENTHS), ride: [0, 2] },
+      {
+        kick: [0, 1, 2, 3],
+        clap: [1, 3, 3.75],
+        hat: BETWEEN.slice(0, 6),
+        open: OFFBEATS,
+        shaker: ghost(SIXTEENTHS),
+        crash: [3.5],
+      },
+    ),
+  },
+  {
+    id: "trap",
+    name: "Trap",
+    bpm: 140,
+    // Half time: clap and snare together on beat 3, sparse kicks, rolling hats, a ghost rim.
+    track: groove(
+      {
+        kick: [0, 1.75, 2.5],
+        snare: [2],
+        clap: [2],
+        hat: [...EIGHTHS.slice(0, 6), 3, 3.25, 3.5, 3.625, 3.75, 3.875],
+        open: [1.5],
+        rim: ghost([3.25]),
+      },
+      { kick: [0, 0.75, 1.75], snare: [2, 3.5], clap: [2], hat: SIXTEENTHS, tomLow: [3.75], crash: [0] },
+    ),
+  },
+  {
+    id: "hiphop",
+    name: "Hip hop",
+    bpm: 90,
+    // Boom bap: kick, snare on 2 and 4 with ghost notes, eighth hats.
+    track: groove(
+      { kick: [0, 1.75, 2.5], snare: [1, 3, ...ghost([1.75, 3.75])], hat: EIGHTHS, rim: ghost([0.75]) },
+      { kick: [0, 1.75, 2.5, 3.5], snare: [1, 3], hat: EIGHTHS.slice(0, 7), open: [3.5], cowbell: [2.5] },
+    ),
+  },
+  {
+    id: "rock",
+    name: "Rock",
+    bpm: 110,
+    // Kick, snare, eighth hats; a crash at the top and a tom fill to close the loop.
+    track: groove(
+      { kick: [0, 2, 2.5], snare: [1, 3], hat: EIGHTHS },
+      { kick: [0, 2], snare: [1, 3], hat: EIGHTHS.slice(0, 5), tomHigh: [2.5, 2.75, 3], tomLow: [3.25, 3.5, 3.75] },
+    ),
+  },
+  {
+    id: "bossa",
+    name: "Bossa",
+    bpm: 120,
+    // Bossa nova kick with a two-bar rim clave, shaker, and a ride for colour.
+    track: groove(
+      { kick: [0, 1.5, 2, 3.5], rim: [0, 1.5, 3], shaker: ghost(EIGHTHS), ride: EIGHTHS, conga: ghost([2.5]) },
+      { kick: [0, 1.5, 2, 3.5], rim: [1, 2.5], shaker: ghost(EIGHTHS), ride: EIGHTHS, conga: [3, 3.5] },
+    ),
+  },
+];
+
+/**
+ * What an instrument plays, as stored: "song:ode" (its role's part of a song) or "beat:trap"
+ * (a genre groove, for rhythm instruments).
+ */
+export type Pick = `song:${string}` | `beat:${string}`;
+
+export function resolvePick(pick: Pick | null | undefined, role: Role): Track {
+  if (pick?.startsWith("beat:")) {
+    const beat = BEATS.find((b) => `beat:${b.id}` === pick);
+    if (beat && role === "rhythm") return beat.track;
+  } else if (pick?.startsWith("song:")) {
+    const song = SONGS.find((x) => `song:${x.id}` === pick);
+    if (song) return song.parts[role];
+  }
+  return emptyTrack(role);
+}
 
 export const emptyTrack = (role: Role): Track => ({ kind: role === "rhythm" ? "drums" : "melody", notes: [] });
 

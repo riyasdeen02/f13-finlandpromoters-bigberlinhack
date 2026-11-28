@@ -1,7 +1,7 @@
 "use client";
 
 import { useState } from "react";
-import { ROLES, type Role, type Song, type Track } from "@/lib/music/library";
+import { type Pick, ROLES, type Role, type Track } from "@/lib/music/library";
 import { SongPicker } from "./SongPicker";
 import { TrackLane } from "./TrackLane";
 
@@ -62,20 +62,18 @@ export function InstrumentPanel({
   role,
   track,
   onRole,
-  songs,
-  song,
-  onSong,
-  onSongForAll,
+  pick,
+  onPick,
+  onPickForAll,
   sharedWithAll,
 }: {
   name: string;
   role: Role;
   track: Track;
   onRole: (role: Role) => void;
-  songs: Song[];
-  song: string | null;
-  onSong: (id: string | null) => void;
-  onSongForAll?: () => void;
+  pick: Pick | null;
+  onPick: (pick: Pick | null) => void;
+  onPickForAll?: () => void;
   sharedWithAll: boolean;
 }) {
   return (
@@ -94,7 +92,7 @@ export function InstrumentPanel({
       <div className="flex flex-col gap-6">
         <div className="flex flex-wrap items-center justify-between gap-x-13 gap-y-6">
           <Take key={role} role={role} />
-          <SongPicker songs={songs} song={song} onSong={onSong} onForAll={onSongForAll} shared={sharedWithAll} />
+          <SongPicker role={role} pick={pick} onPick={onPick} onForAll={onPickForAll} shared={sharedWithAll} />
         </div>
         <TrackLane track={track} />
       </div>

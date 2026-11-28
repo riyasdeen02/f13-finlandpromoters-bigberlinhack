@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import {
   LANGUAGES,
+  MAX_IMAGE_CHARS,
   MAX_REQUEST_CHARS,
   type DrawRequest,
   type DrawResult,
@@ -45,8 +46,17 @@ async function takeSlot() {
 export function validate(input: unknown): DrawRequest {
   const body = (input ?? {}) as Record<string, unknown>;
   const request = typeof body.request === "string" ? body.request.trim() : "";
-  if (!request) {
-    throw new EspressoError(400, "invalid_request", "Say what to draw.");
+  const image = typeof body.image === "string" ? body.image : undefined;
+  if (image !== undefined) {
+    if (!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(image)) {
+      throw new EspressoError(400, "invalid_request", "The picture must be a PNG, JPEG or WebP data URL.");
+    }
+    if (image.length > MAX_IMAGE_CHARS) {
+      throw new EspressoError(400, "invalid_request", "The picture is over 5 MB. Send a smaller one.");
+    }
+  }
+  if (!request && !image) {
+    throw new EspressoError(400, "invalid_request", "Say what to draw, or send a picture of it.");
   }
   if (request.length > MAX_REQUEST_CHARS) {
     throw new EspressoError(
@@ -61,6 +71,7 @@ export function validate(input: unknown): DrawRequest {
   }
   return {
     request,
+    image,
     labels: body.labels === true,
     language,
     photo: body.photo === true,
@@ -70,7 +81,7 @@ export function validate(input: unknown): DrawRequest {
 
 function cacheKey(r: DrawRequest) {
   return createHash("sha256")
-    .update(JSON.stringify([r.request, !!r.labels, r.language ?? "en", !!r.photo]))
+    .update(JSON.stringify([r.request, !!r.labels, r.language ?? "en", !!r.photo, r.image ?? ""]))
     .digest("hex")
     .slice(0, 32);
 }
@@ -109,7 +120,18 @@ async function callUpstream(r: DrawRequest): Promise<DrawResult> {
   const baseUrl = (process.env.ESPRESSO_BASE_URL || DEFAULT_BASE_URL).replace(/\/$/, "");
   const payload = JSON.stringify({
     model: "espresso",
-    messages: [{ role: "user", content: r.request }],
+    // With a reference image the message is a text part (optional) and the picture.
+    messages: [
+      {
+        role: "user",
+        content: r.image
+          ? [
+              ...(r.request ? [{ type: "text", text: r.request }] : []),
+              { type: "image_url", image_url: { url: r.image } },
+            ]
+          : r.request,
+      },
+    ],
     ...(r.labels ? { labels: true } : {}),
     ...(r.language ? { language: r.language } : {}),
     ...(r.photo ? { photo: true } : {}),

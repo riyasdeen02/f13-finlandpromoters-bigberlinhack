@@ -1,8 +1,11 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { DrawError, draw } from "@/lib/espresso/client";
-import { type Role, SONGS, emptyTrack, guessRole } from "@/lib/music/library";
+import { BEATS, type Pick, type Role, guessRole, resolvePick } from "@/lib/music/library";
+import { buildInstrument } from "@/lib/music/build";
+import { Engine } from "@/lib/music/engine";
+import { Player } from "@/lib/music/player";
 import { MAX_INSTRUMENTS } from "./arrangements";
 import { InstrumentPanel } from "./InstrumentPanel";
 import { type Instrument, Stage } from "./Stage";
@@ -18,7 +21,7 @@ function CameraIcon() {
   );
 }
 
-/** Shrink a camera photo to a small JPEG, as base64 without the data: prefix. */
+/** Shrink a camera photo to a small JPEG data URL: quick to upload, well under Espresso's 5 MB. */
 async function shrinkPhoto(file: File, max = 1024): Promise<string> {
   const bitmap = await createImageBitmap(file);
   const scale = Math.min(1, max / Math.max(bitmap.width, bitmap.height));
@@ -27,15 +30,15 @@ async function shrinkPhoto(file: File, max = 1024): Promise<string> {
   canvas.height = Math.round(bitmap.height * scale);
   canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
   bitmap.close();
-  return canvas.toDataURL("image/jpeg", 0.85).split(",")[1];
+  return canvas.toDataURL("image/jpeg", 0.85);
 }
 
 /** Ask Gemini what object a photo shows. */
-async function identify(file: File): Promise<string> {
+async function identify(picture: string): Promise<string> {
   const response = await fetch("/api/identify", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ image: await shrinkPhoto(file), mime: "image/jpeg" }),
+    body: JSON.stringify({ image: picture.split(",")[1], mime: "image/jpeg" }),
   });
   const body = await response.json().catch(() => null);
   if (!response.ok || typeof body?.name !== "string") {
@@ -56,8 +59,8 @@ export default function Studio() {
   // Each instrument's role in the band, when the person changed it from the guess.
   const [roles, setRoles] = useState<Record<string, Role>>({});
   // Each instrument's song; it plays its role's part of it. One song can be given to the whole band.
-  const [songOf, setSongOf] = useState<Record<string, string | null>>({});
-  // The song: layout only for now, nothing plays yet.
+  const [picks, setPicks] = useState<Record<string, Pick | null>>({});
+  // The transport. Sound is synthesized until the objects' own sounds are wired in.
   const [playing, setPlaying] = useState(false);
   const [bpm, setBpm] = useState(100);
   const [metronome, setMetronome] = useState(true);
@@ -92,7 +95,7 @@ export default function Studio() {
     setItems(seeded);
     setOrder(seeded.map((i) => i.id).reverse());
     const song = new URLSearchParams(location.search).get("song");
-    if (song) setSongOf(Object.fromEntries(seeded.map((i) => [i.id, song])));
+    if (song) setPicks(Object.fromEntries(seeded.map((i) => [i.id, `song:${song}` as Pick])));
   }, []);
 
   const update = (id: string, patch: Partial<Instrument>) =>
@@ -106,10 +109,11 @@ export default function Studio() {
     return id;
   };
 
-  const drawInto = async (id: string, thing: string) => {
-    update(id, { name: thing, status: "drawing" });
+  /** Ask Espresso for the drawing (and its photo). With a picture, it draws that exact object. */
+  const drawInto = async (id: string, thing: string, picture?: string) => {
+    update(id, { status: "drawing", ...(thing ? { name: thing } : {}) });
     try {
-      const drawing = await draw({ request: thing, photo: true });
+      const drawing = await draw({ request: thing, image: picture, photo: true });
       update(id, { status: "ready", svg: drawing.svg, photo: drawing.photo?.dataUrl });
     } catch (e) {
       update(id, { status: "failed", problem: e instanceof DrawError ? e.message : undefined });
@@ -123,14 +127,25 @@ export default function Studio() {
     void drawInto(id, thing);
   };
 
+  /**
+   * A photo goes straight to Espresso as the reference image, so the drawing is of this very
+   * object. Gemini names it at the same time, for the heading and the role guess; if that fails
+   * the drawing still comes.
+   */
   const addByPicture = async (picked: File | undefined) => {
     if (!picked || full) return;
-    const id = place({ name: "", status: "looking", snapshot: URL.createObjectURL(picked) });
+    const id = place({ name: "", status: "drawing", snapshot: URL.createObjectURL(picked) });
+    let picture: string;
     try {
-      await drawInto(id, await identify(picked));
-    } catch (e) {
-      update(id, { status: "failed", problem: e instanceof Error ? e.message : undefined });
+      picture = await shrinkPhoto(picked);
+    } catch {
+      update(id, { status: "failed", problem: "That picture could not be read." });
+      return;
     }
+    void identify(picture)
+      .then((thing) => update(id, { name: thing }))
+      .catch(() => update(id, { name: "your object" }));
+    await drawInto(id, "", picture);
   };
 
   /** Bring an instrument to the middle: it swaps places with the current hero, nothing else moves. */
@@ -144,6 +159,46 @@ export default function Studio() {
     });
 
   const heroItem = items.find((i) => i.id === order[0]);
+  const roleOf = (item: Instrument) => roles[item.id] ?? guessRole(item.name);
+
+  // Playback. Audio may only start after a tap, so the player is made on the first Play.
+  const player = useRef<Player | null>(null);
+  const position = useCallback(() => player.current?.position() ?? -1, []);
+  const parts = items.map((item) => {
+    const role = roleOf(item);
+    return { role, track: resolvePick(picks[item.id], role) };
+  });
+  useEffect(() => {
+    player.current?.set(parts, bpm, metronome);
+  });
+  useEffect(() => {
+    if (playing && player.current) {
+      player.current.set(parts, bpm, metronome);
+      player.current.start();
+    } else player.current?.stop();
+    // Only start or stop here; the effect above keeps parts, tempo and click up to date.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [playing]);
+  useEffect(() => () => player.current?.close(), []);
+
+  // Playing the drawings by hand, as on main: Gemini picks the playable parts and how they
+  // sound; ElevenLabs makes the sounds when a key is set, otherwise a synth stands in.
+  const engine = useRef<Engine | null>(null);
+  const wired = useRef(new WeakSet<SVGSVGElement>());
+  const onDrawing = useCallback(
+    async (id: string, el: SVGSVGElement) => {
+      if (wired.current.has(el)) return;
+      wired.current.add(el);
+      const name = itemsRef.current.find((i) => i.id === id)?.name || "the object in the photo";
+      const sound = (engine.current ??= new Engine());
+      el.addEventListener("pointerdown", () => sound.wake());
+      const built = await buildInstrument(sound, el, name);
+      if ("problem" in built || !el.isConnected) return;
+      built.instrument.listen(el);
+      if (built.design.samples) for (const v of built.design.voices) void built.instrument.loadSound(v.part);
+    },
+    [],
+  );
 
   // Spotlight-style add bar, opened from the add spot in the collage or Cmd/Ctrl+K.
   const spotlight = useRef<HTMLDialogElement>(null);
@@ -235,32 +290,47 @@ export default function Studio() {
             playing={playing}
             bpm={bpm}
             metronome={metronome}
-            onPlay={() => setPlaying((p) => !p)}
+            onPlay={() => {
+              // Make and wake the audio inside the click, where browsers allow it.
+              player.current ??= new Player();
+              void player.current.ctx.resume();
+              setPlaying((p) => !p);
+            }}
             onBpm={setBpm}
             onMetronome={() => setMetronome((m) => !m)}
+            position={position}
           />
-          <Stage items={items} order={order} onHero={toHero} onAdd={full ? undefined : openAdd} />
+          <Stage items={items} order={order} onHero={toHero} onAdd={full ? undefined : openAdd} onDrawing={onDrawing} />
           {heroItem &&
             (() => {
-              const role = roles[heroItem.id] ?? guessRole(heroItem.name);
-              const songId = songOf[heroItem.id] ?? null;
-              const song = SONGS.find((x) => x.id === songId);
+              const role = roleOf(heroItem);
+              const pick = picks[heroItem.id] ?? null;
+              const isBeat = pick?.startsWith("beat:") ?? false;
+              // Who a pick suits: a beat goes to the rhythm instruments, a song to the rest
+              // (and to rhythm instruments without a beat of their own).
+              const suits = (i: Instrument) =>
+                isBeat ? roleOf(i) === "rhythm" : roleOf(i) !== "rhythm" || !picks[i.id]?.startsWith("beat:");
+              const others = items.filter((i) => i.id !== heroItem.id && suits(i));
               return (
                 <InstrumentPanel
                   key={heroItem.id}
                   name={heroItem.name}
                   role={role}
-                  track={song ? song.parts[role] : emptyTrack(role)}
+                  track={resolvePick(pick, role)}
                   onRole={(next) => setRoles((all) => ({ ...all, [heroItem.id]: next }))}
-                  songs={SONGS}
-                  song={songId}
-                  onSong={(id) => setSongOf((all) => ({ ...all, [heroItem.id]: id }))}
-                  onSongForAll={
-                    items.length > 1
-                      ? () => setSongOf(Object.fromEntries(items.map((i) => [i.id, songId])))
+                  pick={pick}
+                  onPick={(next) => {
+                    setPicks((all) => ({ ...all, [heroItem.id]: next }));
+                    // A genre brings its own tempo.
+                    const beat = BEATS.find((b) => `beat:${b.id}` === next);
+                    if (beat) setBpm(beat.bpm);
+                  }}
+                  onPickForAll={
+                    others.length
+                      ? () => setPicks((all) => ({ ...all, ...Object.fromEntries(others.map((i) => [i.id, pick])) }))
                       : undefined
                   }
-                  sharedWithAll={!!songId && items.every((i) => (songOf[i.id] ?? null) === songId)}
+                  sharedWithAll={!!pick && others.every((i) => picks[i.id] === pick)}
                 />
               );
             })()}

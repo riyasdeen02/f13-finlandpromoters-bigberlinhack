@@ -1,4 +1,7 @@
-import { DRUM_ROWS, LOOP_BARS, LOOP_BEATS, type Track } from "@/lib/music/library";
+import { DRUM_VOICES, LOOP_BARS, LOOP_BEATS, type Track } from "@/lib/music/library";
+
+/** The drum voices a track uses, in vocabulary order: one row each. */
+export const usedVoices = (track: Track) => [...new Set(track.notes.map((n) => n.pitch))].sort((a, b) => a - b);
 
 const pct = (n: number) => `${n * 100}%`;
 
@@ -7,11 +10,12 @@ export function LoopNotes({ track, minHeight = 4 }: { track: Track; minHeight?: 
   const beats = LOOP_BEATS;
   const drums = track.kind === "drums";
   const pitches = track.notes.map((n) => n.pitch);
-  const high = drums ? DRUM_ROWS.length - 1 : Math.max(...pitches, 72) + 1;
-  const low = drums ? 0 : Math.min(...pitches, 60) - 1;
-  const rows = high - low + 1;
-  // Melodies: higher notes sit higher, like a piano roll. Drums: one row each, in DRUM_ROWS order.
-  const rowOf = (pitch: number) => (drums ? pitch : high - pitch);
+  const voices = drums ? usedVoices(track) : [];
+  const high = Math.max(...pitches, 72) + 1;
+  const low = Math.min(...pitches, 60) - 1;
+  const rows = drums ? Math.max(1, voices.length) : high - low + 1;
+  // Melodies: higher notes sit higher, like a piano roll. Drums: one row per voice in use.
+  const rowOf = (pitch: number) => (drums ? voices.indexOf(pitch) : high - pitch);
   return (
     <>
       {Array.from({ length: beats - 1 }, (_, i) => (
@@ -26,6 +30,8 @@ export function LoopNotes({ track, minHeight = 4 }: { track: Track; minHeight?: 
           key={i}
           className="absolute bg-press-black"
           style={{
+            // Ghost notes are drawn faint, accents solid.
+            opacity: n.vel === undefined ? 1 : 0.25 + 0.75 * n.vel,
             left: pct(n.beat / beats),
             width: `max(2px, calc(${pct(n.len / beats)} - 2px))`,
             top: pct(rowOf(n.pitch) / rows),
@@ -44,14 +50,21 @@ export function LoopNotes({ track, minHeight = 4 }: { track: Track; minHeight?: 
 export function TrackLane({ track }: { track: Track }) {
   return (
     <div className="flex border-2 border-press-black">
-      {track.kind === "drums" && (
-        <div className="flex flex-col justify-around border-r-2 border-press-black px-6 font-times text-caption">
-          {DRUM_ROWS.map((name) => (
-            <span key={name}>{name}</span>
+      {track.kind === "drums" && track.notes.length > 0 && (
+        <div className="flex flex-col border-r-2 border-press-black px-6 font-times text-[11px] leading-none">
+          {usedVoices(track).map((v) => (
+            <span key={v} className="flex flex-1 items-center whitespace-nowrap">
+              {DRUM_VOICES[v].label}
+            </span>
           ))}
         </div>
       )}
-      <div className="relative h-24 flex-1 overflow-hidden" role="img" aria-label={`${track.notes.length} notes over ${LOOP_BARS} bars`}>
+      <div
+        className="relative flex-1 overflow-hidden"
+        style={{ height: track.kind === "drums" ? Math.max(96, usedVoices(track).length * 16) : 96 }}
+        role="img"
+        aria-label={`${track.notes.length} notes over ${LOOP_BARS} bars`}
+      >
         <LoopNotes track={track} />
         {track.notes.length === 0 && (
           <span className="absolute inset-0 flex items-center justify-center font-times text-caption text-press-black/60">

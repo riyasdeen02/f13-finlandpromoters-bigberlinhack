@@ -29,9 +29,16 @@ const STATUS_TEXT: Record<Instrument["status"], string> = {
  * The drawing as live SVG, like the main branch: its parts stay real elements that can be styled
  * and struck. The photo sits exactly over it, hidden, ready to fade in as the instrument plays.
  */
-function Drawing({ svg, photo }: { svg: string; photo?: string }) {
+function Drawing({ svg, photo, onPlayable }: { svg: string; photo?: string; onPlayable?: (el: SVGSVGElement) => void }) {
   const [view, setView] = useState("0 0 1 1");
-  const onReady = useCallback((el: SVGSVGElement) => setView(el.getAttribute("viewBox") ?? "0 0 1 1"), []);
+  const playable = useRef(onPlayable);
+  useEffect(() => {
+    playable.current = onPlayable;
+  });
+  const onReady = useCallback((el: SVGSVGElement) => {
+    setView(el.getAttribute("viewBox") ?? "0 0 1 1");
+    playable.current?.(el);
+  }, []);
   return (
     <div className="relative size-full">
       <SvgView svg={svg} className="stage absolute inset-0 p-[5%] mix-blend-multiply" onReady={onReady} />
@@ -45,8 +52,8 @@ function Drawing({ svg, photo }: { svg: string; photo?: string }) {
 }
 
 /** What fills an instrument's square: the drawing, or a stand-in while it is made. */
-function Face({ item }: { item: Instrument }) {
-  if (item.svg) return <Drawing svg={item.svg} photo={item.photo} />;
+function Face({ item, onPlayable }: { item: Instrument; onPlayable?: (el: SVGSVGElement) => void }) {
+  if (item.svg) return <Drawing svg={item.svg} photo={item.photo} onPlayable={onPlayable} />;
   return (
     <div className="relative flex size-full items-center justify-center border border-press-black">
       {item.snapshot && (
@@ -72,6 +79,7 @@ export function Stage({
   order,
   onHero,
   onAdd,
+  onDrawing,
 }: {
   /** In the order they were added. DOM order stays stable so moves animate. */
   items: Instrument[];
@@ -80,6 +88,8 @@ export function Stage({
   onHero: (id: string) => void;
   /** Opens the add bar. Missing when the band is full, so the add spot disappears. */
   onAdd?: () => void;
+  /** A drawing is in the page as live SVG: make its parts playable. */
+  onDrawing?: (id: string, el: SVGSVGElement) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
@@ -112,6 +122,7 @@ export function Stage({
           return (
             <div
               key={item.id}
+              data-hero={isHero || undefined}
               className="instrument absolute top-0 left-0 [container-type:inline-size]"
               style={{
                 width: base,
@@ -128,7 +139,7 @@ export function Stage({
                   aria-label={item.name || "Instrument"}
                   className="block size-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-press-black"
                 >
-                  <Face item={item} />
+                  <Face item={item} onPlayable={onDrawing && ((el) => onDrawing(item.id, el))} />
                 </button>
               </div>
             </div>

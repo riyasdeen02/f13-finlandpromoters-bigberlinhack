@@ -2,9 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { LOOP_BARS } from "@/lib/music/library";
-
-const MIN_BPM = 60;
-const MAX_BPM = 180;
+import { TempoScrubber } from "./TempoScrubber";
 
 function PlayIcon({ playing }: { playing: boolean }) {
   return (
@@ -24,22 +22,26 @@ function MetronomeIcon() {
   );
 }
 
-/**
- * Where the loop is: one thin cell per beat, grouped by bar. While playing, the current beat
- * steps along at the tempo (visual only until sound is wired in).
- */
-function StepCounter({ playing, bpm }: { playing: boolean; bpm: number }) {
+/** Where the loop is: one thin cell per beat, grouped by bar; the beat being played is lit. */
+function StepCounter({ playing, position }: { playing: boolean; position: () => number }) {
   const [step, setStep] = useState(0);
   const beats = LOOP_BARS * 4;
 
+  // Follow the audio clock, so the lit beat is the one you hear.
   useEffect(() => {
     if (!playing) return;
-    const timer = setInterval(() => setStep((s) => (s + 1) % beats), 60_000 / bpm);
+    let frame = 0;
+    const follow = () => {
+      const at = position();
+      if (at >= 0) setStep(Math.floor(at) % beats);
+      frame = requestAnimationFrame(follow);
+    };
+    frame = requestAnimationFrame(follow);
     return () => {
-      clearInterval(timer);
+      cancelAnimationFrame(frame);
       setStep(0);
     };
-  }, [playing, bpm, beats]);
+  }, [playing, position, beats]);
 
   return (
     <div
@@ -69,7 +71,7 @@ function StepCounter({ playing, bpm }: { playing: boolean; bpm: number }) {
   );
 }
 
-/** The song's own controls: play everything, tempo, click. Layout only for now. */
+/** The song's own controls: play everything, tempo, click. */
 export function Transport({
   playing,
   bpm,
@@ -77,6 +79,7 @@ export function Transport({
   onPlay,
   onBpm,
   onMetronome,
+  position,
 }: {
   playing: boolean;
   bpm: number;
@@ -84,8 +87,9 @@ export function Transport({
   onPlay: () => void;
   onBpm: (bpm: number) => void;
   onMetronome: () => void;
+  /** Beats since the loop started, or -1 when stopped. */
+  position: () => number;
 }) {
-  const clamp = (n: number) => Math.min(MAX_BPM, Math.max(MIN_BPM, Math.round(n)));
   return (
     <header className="mx-auto flex w-full max-w-3xl shrink-0 flex-wrap items-center justify-center gap-6 sm:flex-nowrap sm:gap-13 pt-[max(13px,env(safe-area-inset-top))] pb-13">
       <button
@@ -100,24 +104,7 @@ export function Transport({
         {playing ? "Stop" : "Play"}
       </button>
 
-      <div className="flex items-center border-2 border-press-black text-base leading-tight sm:text-xl">
-        <button type="button" aria-label="Slower" onClick={() => onBpm(clamp(bpm - 1))} className="px-6 py-1 hover:bg-press-black hover:text-paper-white sm:px-13">
-          −
-        </button>
-        <input
-          type="number"
-          aria-label="Tempo in BPM"
-          min={MIN_BPM}
-          max={MAX_BPM}
-          value={bpm}
-          onChange={(e) => onBpm(clamp(Number(e.target.value) || bpm))}
-          className="w-12 bg-transparent text-center tabular-nums outline-none [appearance:textfield] [&::-webkit-inner-spin-button]:appearance-none"
-        />
-        <span className="pr-1 font-times text-caption">BPM</span>
-        <button type="button" aria-label="Faster" onClick={() => onBpm(clamp(bpm + 1))} className="px-6 py-1 hover:bg-press-black hover:text-paper-white sm:px-13">
-          +
-        </button>
-      </div>
+      <TempoScrubber bpm={bpm} onBpm={onBpm} />
 
       <button
         type="button"
@@ -132,7 +119,7 @@ export function Transport({
         <MetronomeIcon />
       </button>
 
-      <StepCounter playing={playing} bpm={bpm} />
+      <StepCounter playing={playing} position={position} />
     </header>
   );
 }
