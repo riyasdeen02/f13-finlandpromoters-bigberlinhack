@@ -39,7 +39,7 @@ Behind an HTTP proxy, start Node with `NODE_USE_ENV_PROXY=1`.
 3. `GET /api/sound` turns each description into a short MP3 with ElevenLabs (`lib/sound/server.ts`).
 4. In the browser, `lib/music/instrument.ts` turns every piece of the melody part into a key: long or large pieces sound low, equal pieces run left to right. The recorded sound's own pitch is detected (`lib/music/pitch.ts`) and it is sped up or slowed down per note.
 5. `POST /api/explain` has Gemini rewrite a music question into the short textbook wording or the fully listed chart that Espresso needs.
-6. `POST /api/tune` asks Gemini for a melody from a description. Typed notes and hummed tunes are handled in the browser (`lib/music/notes.ts`).
+6. `POST /api/tune` asks Gemini for a melody from a description. Typed notes are parsed in the browser (`lib/music/notes.ts`). A hummed tune is recorded, then analysed as a whole in the browser with no model (`lib/music/hum.ts`): pitch every 10 ms, octave repair, note splitting, correction for the singer's own tuning, and beat estimation. "Guess the tune" optionally sends the resulting notes to Gemini to name a well-known melody and fix small slips.
 
 Everything the three services return is cached on disk in `.cache/`, so a repeated object is instant. Run through your demo objects once beforehand.
 

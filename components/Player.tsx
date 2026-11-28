@@ -5,7 +5,8 @@ import { SvgView } from "@/components/SvgView";
 import { draw } from "@/lib/espresso/client";
 import { Engine } from "@/lib/music/engine";
 import { BEAT_KEYS, Instrument, MELODY_KEYS, type Key } from "@/lib/music/instrument";
-import { framesToTune, ftom, noteName, parseNotes, tuneToText } from "@/lib/music/notes";
+import { analyseHum } from "@/lib/music/hum";
+import { ftom, noteName, parseNotes, tuneToText } from "@/lib/music/notes";
 import { detectPitch } from "@/lib/music/pitch";
 import type { Design, Tune } from "@/lib/music/types";
 
@@ -37,7 +38,7 @@ const SONGS = [
 ];
 
 const QUESTIONS = ["the circle of fifths", "how a guitar makes sound", "what is a C major chord", "how does the ear hear music", "how loud are different instruments", "how is a pop song built"];
-const HUM_SECONDS = 8;
+const HUM_SECONDS = 15;
 
 type Stage = "idle" | "drawing" | "tuning" | "ready" | "failed";
 type SoundState = "waiting" | "ready" | "synth";
@@ -69,6 +70,8 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
   const [busy, setBusy] = useState<"" | "fetching" | "playing" | "listening">("");
   const [tuneNote, setTuneNote] = useState("");
   const [hearing, setHearing] = useState("");
+  const [hummed, setHummed] = useState(false);
+  const [guess, setGuess] = useState("");
   const [follow, setFollow] = useState<{ name: string; at: number; total: number } | null>(null);
   const [diagram, setDiagram] = useState({ ask: "", svg: "", title: "", caption: "", busy: false, problem: "" });
 
@@ -396,6 +399,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
     }
     stopTune();
     setTuneNote("");
+    setGuess("");
     const eng = getEngine();
     eng.wake();
     let stream: MediaStream;
@@ -408,36 +412,74 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       setTuneNote("The microphone is blocked. Allow it in the browser, or type notes.");
       return;
     }
+    // The recording is analysed as a whole once it ends. The live readout is only a guide.
+    const recorder = new MediaRecorder(stream);
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (e) => chunks.push(e.data);
     const source = eng.ctx.createMediaStreamSource(stream);
     const ear = eng.ctx.createAnalyser();
     ear.fftSize = 2048;
     source.connect(ear);
     const scratch = new Float32Array(ear.fftSize);
-    const frames: (number | null)[] = [];
-    const frameMs = 50;
     const poll = setInterval(() => {
       ear.getFloatTimeDomainData(scratch);
       const hz = detectPitch(scratch, eng.ctx.sampleRate, 80, 1000, 0.22);
-      frames.push(hz ? ftom(hz) : null);
       setHearing(hz ? noteName(Math.round(ftom(hz))) : "");
-    }, frameMs);
-    const finish = () => {
-      clearInterval(poll);
-      clearTimeout(limit);
-      stream.getTracks().forEach((t) => t.stop());
-      source.disconnect();
-      stopHum.current = null;
-      setBusy("");
+    }, 80);
+
+    recorder.onstop = async () => {
       setHearing("");
-      const heard = framesToTune(frames, frameMs);
+      setBusy("fetching");
+      let heard: Tune | null = null;
+      try {
+        const bytes = await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer();
+        const audio = await eng.ctx.decodeAudioData(bytes);
+        heard = analyseHum(audio.getChannelData(0), audio.sampleRate);
+      } catch {
+        heard = null;
+      }
+      setBusy("");
       if (heard) {
         setTuneText(tuneToText(heard)); // shown as notes, so it can be corrected by hand
+        setHummed(true);
         perform(heard);
       } else setTuneNote("No tune was heard. Sing \"la la la\" a little louder, and hold each note.");
     };
+    const finish = () => {
+      clearInterval(poll);
+      clearTimeout(limit);
+      stopHum.current = null;
+      source.disconnect();
+      if (recorder.state !== "inactive") recorder.stop();
+      stream.getTracks().forEach((t) => t.stop());
+    };
     const limit = setTimeout(finish, HUM_SECONDS * 1000);
     stopHum.current = finish;
+    recorder.start();
     setBusy("listening");
+  };
+
+  /** Ask Gemini whether the hummed notes are a tune it knows, and tidy small slips. */
+  const guessTune = async () => {
+    const words = tuneText.trim();
+    if (!parseNotes(words)) return;
+    setGuess("Thinking");
+    try {
+      const response = await fetch("/api/tune", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ heard: words }),
+      });
+      if (!response.ok) throw new Error();
+      const out: { name: string | null; tune: Tune } = await response.json();
+      if (out.name) {
+        setTuneText(tuneToText(out.tune));
+        setGuess(`Sounds like ${out.name}. Notes corrected.`);
+        perform(out.tune);
+      } else setGuess("Not a tune it knows. Left as you hummed it.");
+    } catch {
+      setGuess("It could not guess this time.");
+    }
   };
 
   const status =
@@ -616,7 +658,10 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
           id="tune"
           rows={2}
           value={tuneText}
-          onChange={(e) => setTuneText(e.target.value)}
+          onChange={(e) => {
+            setTuneText(e.target.value);
+            setGuess("");
+          }}
           spellCheck={false}
           className="w-full resize-none border border-line bg-paper p-3 text-base focus:border-ink focus:outline-none"
         />
@@ -630,7 +675,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
             className="flex h-11 items-center gap-2 bg-ink px-5 font-medium text-paper hover:bg-coal active:translate-y-px disabled:bg-fog disabled:text-mute"
           >
             <Icon name={busy === "playing" ? "stop" : "play"} />
-            {busy === "playing" ? "Stop" : busy === "fetching" ? "Writing it" : "Play"}
+            {busy === "playing" ? "Stop" : busy === "fetching" ? "Working" : "Play"}
           </button>
           <button
             type="button"
@@ -642,6 +687,16 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
             <Icon name="mic" />
             {busy === "listening" ? "Stop listening" : "Hum a tune"}
           </button>
+          {hummed && busy !== "listening" && (
+            <button
+              type="button"
+              onClick={guessTune}
+              disabled={guess === "Thinking"}
+              className="h-11 px-2 text-sm text-mute underline decoration-line underline-offset-4 hover:text-ink"
+            >
+              {guess === "Thinking" ? "Thinking" : "Guess the tune"}
+            </button>
+          )}
         </div>
       </form>
       <details className="mt-3 text-sm text-mute">
@@ -649,14 +704,16 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
         <ol className="mt-2 list-decimal space-y-1 pl-5">
           <li>Press Hum a tune and allow the microphone.</li>
           <li>Sing &ldquo;la la la&rdquo; or &ldquo;da da da&rdquo;, or whistle. One note at a time.</li>
-          <li>Hold each note for about half a second and leave a tiny gap before the next.</li>
+          <li>Sing at a steady pace. For the same note twice, say &ldquo;la, la&rdquo; with a clear break.</li>
           <li>Watch &ldquo;Hearing&rdquo;: it shows the note it picks up while you sing.</li>
           <li>Press Stop listening. The notes appear in the box, where you can correct them.</li>
+          <li>If it is a well-known tune, Guess the tune can name it and fix small slips.</li>
         </ol>
-        <p className="mt-2">A quiet room helps. Words, chords and background music confuse it.</p>
+        <p className="mt-2">A quiet room helps. Words, chords and background music confuse it. You do not need to be in tune with a piano: it measures how sharp or flat you sing and corrects for it.</p>
       </details>
       <p aria-live="polite" className="mt-3 min-h-6 text-sm">
         {tuneNote && <span className="text-bad">{tuneNote}</span>}
+        {guess && guess !== "Thinking" && <span className="mb-1 block text-ink">{guess}</span>}
         {busy === "listening" && (
           <span className="text-mute">
             Listening for up to {HUM_SECONDS} seconds.{" "}
