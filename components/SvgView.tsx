@@ -1,5 +1,6 @@
 "use client";
 import { useEffect, useRef } from "react";
+import { drawOn } from "@/lib/draw-on";
 import { sanitizeSvg } from "@/lib/espresso/svg";
 
 /**
@@ -10,9 +11,12 @@ export function SvgView({
   svg,
   className,
   onReady,
+  motion,
 }: {
   svg: string;
   className?: string;
+  /** How the drawing arrives: traced part by part, a calmer fade, or (left out) instantly. */
+  motion?: "trace" | "fade";
   onReady?: (el: SVGSVGElement) => void;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -29,8 +33,9 @@ export function SvgView({
     el.style.width = "100%";
     el.style.height = "100%";
     el.style.display = "block";
+    if (motion) drawOn(el, motion);
     onReady?.(el);
-  }, [svg, onReady]);
+  }, [svg, onReady, motion]);
 
   return <div ref={host} className={className} role="img" />;
 }

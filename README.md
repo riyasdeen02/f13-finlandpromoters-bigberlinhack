@@ -44,6 +44,8 @@ Behind an HTTP proxy, start Node with `NODE_USE_ENV_PROXY=1`.
 6. `POST /api/listen` sends a short spoken recording to Gemini, which returns what was said and what to do (`lib/voice/client.ts`).
 7. `POST /api/tune` asks Gemini for a melody from a description. Typed notes are parsed in the browser (`lib/music/notes.ts`). A hummed tune is recorded, then analysed as a whole in the browser with no model (`lib/music/hum.ts`): pitch every 10 ms, octave repair, note splitting, correction for the singer's own tuning, and beat estimation. "Guess the tune" optionally sends the resulting notes to Gemini to name a well-known melody and fix small slips.
 
+Every drawing sketches itself in with [anime.js](https://animejs.com) (`lib/draw-on.ts`): outlines are traced part by part, then the colour arrives. It takes about a second, the instrument is playable throughout, and it is skipped for people who have reduced motion switched on.
+
 Everything the three services return is cached on disk in `.cache/`, so a repeated object is instant. Run through your demo objects once beforehand.
 
 ## Good to know about Espresso

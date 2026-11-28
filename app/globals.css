@@ -45,6 +45,14 @@ textarea {
   caret-color: var(--color-ink);
 }
 
+/* While a drawing sketches itself in, the real parts wait underneath, hidden but already playable. */
+svg[data-sketching] > g[data-component-id] {
+  opacity: 0;
+}
+svg .sketch {
+  pointer-events: none;
+}
+
 /* The stage: parts that can be played react to being struck. */
 .stage g[data-key] {
   cursor: pointer;

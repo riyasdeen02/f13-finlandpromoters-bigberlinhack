@@ -514,7 +514,7 @@ function Tile({
       <div className="relative aspect-[16/10] w-full touch-none select-none">
         {svg && (
           <div className="stage absolute inset-0" data-hints={active ? "" : undefined}>
-            <SvgView svg={svg} className="absolute inset-0 p-[6%]" onReady={onReady} />
+            <SvgView svg={svg} className="absolute inset-0 p-[6%]" onReady={onReady} motion="fade" />
           </div>
         )}
         {state === "drawing" && (

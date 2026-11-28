@@ -597,7 +597,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
       {diagram.svg && (
         <figure className="mt-5 grid gap-5 md:grid-cols-[1fr_18rem] md:gap-8">
           <div className="border border-line">
-            <SvgView svg={diagram.svg} className="aspect-[3/2] w-full p-[4%]" />
+            <SvgView svg={diagram.svg} className="aspect-[3/2] w-full p-[4%]" motion="fade" />
           </div>
           <figcaption>
             <h3 className="text-xl font-medium tracking-[-0.02em]">{diagram.title}</h3>
@@ -802,7 +802,7 @@ export function Player({ mode = "play" }: { mode?: Mode }) {
         <div className="relative aspect-[4/3] w-full touch-none select-none sm:aspect-auto sm:h-[min(54vh,34rem)]">
           {svg && (
             <div className="stage absolute inset-0" data-hints={hints ? "" : undefined}>
-              <SvgView svg={svg} className="absolute inset-0 p-[5%]" onReady={onReady} />
+              <SvgView svg={svg} className="absolute inset-0 p-[5%]" onReady={onReady} motion="trace" />
             </div>
           )}
           {stage === "idle" && (
