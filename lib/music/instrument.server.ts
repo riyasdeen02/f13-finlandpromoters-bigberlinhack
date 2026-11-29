@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { draw } from "@/lib/espresso/server";
 import { countParts, designFor, type Designed } from "@/lib/music/design.server";
+import { type Edits, editedCounts } from "@/lib/music/edit";
+import { planEdits } from "@/lib/music/edit.server";
 import type { Design } from "@/lib/music/types";
 import { cacheRead, cacheWrite, hashOf } from "@/lib/server-cache";
 import { soundsAvailable } from "@/lib/sound/server";
@@ -11,6 +13,8 @@ export interface Made {
   svg: string;
   photo?: string;
   design: Design;
+  /** Changes to make to the drawing in the browser, when the wish differs from the real object. */
+  edits?: Edits;
 }
 
 /** How many drawings to ask for. The same words can come back rich or poor in parts. */
@@ -63,7 +67,7 @@ function drawRequest(name: string, image?: string): string {
 
 export async function makeInstrument(name: string, image?: string): Promise<Made> {
   const samples = soundsAvailable();
-  const key = `${hashOf(["v3", name.toLowerCase(), image ?? ""])}.json`;
+  const key = `${hashOf(["v5", name.toLowerCase(), image ?? ""])}.json`;
 
   if (!image) {
     const pinned = await readFile(path.join(PINS, `${slug(name)}.json`), "utf8").catch(() => null);
@@ -105,7 +109,20 @@ export async function makeInstrument(name: string, image?: string): Promise<Made
     }
   }
   // No named parts in any drawing: hand back the first, and the page will say it cannot be played.
-  const made = best?.made ?? { svg: good[0].svg, photo: good[0].photo?.dataUrl, design: { tagline: "", voices: [], samples } };
+  let made: Made = best?.made ?? { svg: good[0].svg, photo: good[0].photo?.dataUrl, design: { tagline: "", voices: [], samples } };
+
+  // Espresso only draws the real, complete thing. When the wish differs ("a piano with 3 keys"),
+  // Gemini plans edits to the drawn parts; the instrument is designed for the edited drawing,
+  // and the browser applies the edits. The photo no longer lines up, so it is left out.
+  if (best && name && !image) {
+    const parts = countParts(made.svg);
+    const edits = await planEdits(name, parts);
+    if (edits) {
+      // The part the wish is about (the 3 keys) is what plays the tune.
+      const design = await designFor(name, editedCounts(parts, edits), edits.keep[0]?.part);
+      made = { svg: made.svg, design: { ...design, samples }, edits };
+    }
+  }
 
   await cacheWrite("instrument", key, JSON.stringify(made));
   if (!image && made.photo) await cacheWrite("instrument-photo", `${slug(name)}.txt`, made.photo);
