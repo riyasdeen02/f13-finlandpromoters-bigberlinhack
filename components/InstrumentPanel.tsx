@@ -154,12 +154,27 @@ export function InstrumentPanel({
           {role === "melody" && (
             <button
               type="button"
-              aria-pressed={harmony}
+              role="switch"
+              aria-label="Play chords instead of single notes"
+              aria-checked={harmony}
               onClick={onHarmony}
-              title="Turn each note of this melody into a chord"
-              className="pill aria-pressed:bg-mint-pop aria-pressed:text-carbon"
+              title="Play several notes together for every note you sang, so it sounds fuller"
+              className="group flex min-h-9 cursor-pointer items-center gap-2 text-caption font-bold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-carbon"
             >
-              Harmony
+              {/* One note on the left (off), a tight stack of notes on the right (on): the lit one is what plays. */}
+              <svg viewBox="0 0 12 16" aria-hidden className={`h-4 w-3 overflow-visible transition-opacity ${harmony ? "opacity-30" : ""}`}>
+                <ellipse cx="4" cy="12.5" rx="3.2" ry="2.5" fill="currentColor" />
+                <path d="M7 12.5V1" stroke="currentColor" strokeWidth="1.4" fill="none" />
+              </svg>
+              <span className="relative h-6 w-11 rounded-full border border-carbon bg-paper-white transition-colors group-aria-checked:bg-mint-pop">
+                <span className="absolute top-0.5 left-0.5 size-4.5 rounded-full border border-carbon bg-carbon transition-transform group-aria-checked:translate-x-5" />
+              </span>
+              <svg viewBox="0 0 12 16" aria-hidden className={`h-4 w-3 overflow-visible transition-opacity ${harmony ? "" : "opacity-30"}`}>
+                <ellipse cx="4" cy="12.5" rx="3.2" ry="2.5" fill="currentColor" />
+                <ellipse cx="4" cy="7.5" rx="3.2" ry="2.5" fill="currentColor" />
+                <ellipse cx="4" cy="2.5" rx="3.2" ry="2.5" fill="currentColor" />
+                <path d="M7 12.5V1" stroke="currentColor" strokeWidth="1.4" fill="none" />
+              </svg>
             </button>
           )}
           {role === "rhythm" && (
@@ -178,7 +193,7 @@ export function InstrumentPanel({
           )}
         </div>
         <TrackLane track={track} position={position} />
-        {source === "harmony" && <p className="text-caption">Each note of the melody played as a chord, in the track&apos;s key.</p>}
+        {source === "harmony" && <p className="text-caption">Every note you sang now plays with matching notes, so it sounds fuller.</p>}
       </div>
     </section>
   );

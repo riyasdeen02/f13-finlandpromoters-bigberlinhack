@@ -259,6 +259,17 @@ body::before {
 /* Side instruments show only their photo: the drawing (and its highlights) belongs to the middle. */
 .stage.under-photo {
   opacity: 0;
+  transition: opacity 160ms var(--ease-out-expo);
+}
+/* Hovering a side instrument swaps its photo for the drawing, so its playable parts can highlight. */
+.instrument:not([data-hero]):hover .stage.under-photo {
+  opacity: 1;
+}
+.photo-reference image {
+  transition: opacity 160ms var(--ease-out-expo);
+}
+.instrument:not([data-hero]):hover .photo-reference image {
+  opacity: 0 !important;
 }
 /*
  * The hover must read at a glance: the piece lifts and tilts like a sticker being picked up, and

@@ -848,16 +848,20 @@ export class Instrument {
   listen(svg: SVGSVGElement, onUser?: (key: Key) => void, canPlay: () => boolean = () => true) {
     let active = false;
     let down: Key | null = null;
-    let hovered: SVGGElement | null = null;
+    // Every piece that makes the same sound lights together (a drum's head, shell and rim).
+    let hovered: Key | null = null;
+    const mark = (key: Key | null, on: boolean) => {
+      for (const el of key?.els ?? []) el.classList.toggle("hovered", on);
+    };
     const highlight = (event: PointerEvent) => {
-      const next = (event.target as Element).closest<SVGGElement>("g[data-key]");
+      const next = this.keyOf(event.target as Element) ?? null;
       if (next === hovered) return;
-      hovered?.classList.remove("hovered");
+      mark(hovered, false);
       hovered = next;
-      hovered?.classList.add("hovered");
+      mark(hovered, true);
     };
     const clearHighlight = () => {
-      hovered?.classList.remove("hovered");
+      mark(hovered, false);
       hovered = null;
     };
     svg.addEventListener("pointermove", highlight);
