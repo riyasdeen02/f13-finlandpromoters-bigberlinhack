@@ -1,7 +1,8 @@
 import "server-only";
 import { askJson } from "@/lib/gemini/server";
-import { DIRECTIONS, MOTIONS, type PartCount, type Voice } from "@/lib/music/types";
+import type { PartCount, Voice } from "@/lib/music/types";
 import { cacheRead, cacheWrite, hashOf } from "@/lib/server-cache";
+import { describePrompt, describedFrom } from "./describe";
 import { motionPrompt, withMotions } from "./motion";
 
 export interface Designed {
@@ -22,7 +23,7 @@ export function countParts(svg: string): PartCount[] {
 
 /** Which parts of an object can be played, how they sound, move and are tuned. Cached. */
 export async function designFor(object: string, parts: PartCount[]): Promise<Designed> {
-  const name = `${hashOf(["rated-strings-motion", object, parts])}.json`;
+  const name = `${hashOf(["described-all", object, parts])}.json`;
   const hit = await cacheRead("design", name);
   if (hit) return JSON.parse(hit.toString());
   const chosen = (await fromGemini(object, parts)) ?? fallback(object, parts);
@@ -36,73 +37,14 @@ export async function designFor(object: string, parts: PartCount[]): Promise<Des
   return design;
 }
 
-async function fromGemini(object: string, parts: PartCount[]) {
-  const list = parts.map((p) => `${p.name} x${p.count}`).join(", ");
-  const answer = await askJson<{ tagline?: string; quality?: number; voices?: Partial<Voice>[] }>(
-    `You are the sound designer for a toy where any drawn object becomes a playable instrument.
-The object is: "${object}". Its drawn parts (name x count) are: ${list}.
-
-Choose the 2 to 5 parts that would be the most fun to play. Skip stands, frames, screws and other parts nobody would strike.
-For each chosen part give:
-- part: the exact name from the list
-- kind: "pitched" if it should play melodies, "hit" for percussion
-- sound: a prompt for a sound-effect generator, describing ONE single short dry isolated sound this part makes when played. No music, no melody, no background, no reverb tail. Under 20 words.
-- seconds: 0.5 to 2
-- motion: how the real part moves when it is played or used. One of: "lift" (comes off and drops back: a cap, a lid lifted straight up), "press" (pushed in a little: a button, a key, a pad), "slide" (travels along and returns: a drawer, a slider, a tray), "spin" (turns right round: a wheel, a knob, a dial), "flip" (hinges open and shut: a lid, a flap, a lever), "swing" (hangs and sways: a bell, a handle, a pendulum), "shake" (just trembles: a string, a drum skin, a solid body).
-- direction: the way it moves first, as seen in a normal front view: "up", "down", "left" or "right".
-- tuning: ONLY for the pitched part of a real musical instrument whose notes you know: the MIDI notes its pieces really play, lowest first, one per piece (count = the part's count). A six-string guitar: [40,45,50,55,59,64]. A violin: [55,62,69,76]. A ukulele: [55,60,64,69]. Piano keys, xylophone bars, harp strings, kalimba tines and pan pipes: a rising scale from a sensible low note. Leave tuning out for everything else.
-
-Exactly one part must be "pitched". Pick the one with the clearest ringing or singing tone; if the object is a real instrument, pick its note-making part (keys, strings, bars, pipes) and prefer a part that appears many times.
-On a string instrument (guitar, violin, harp, ukulele and the like) the strings are always the pitched part. Frets, pegs, tuning keys, the neck and the body are never the note-making part; if the strings are not in the list, quality is 1.
-Also give "quality", 1 to 5: how well this list of parts lets the object be played the way it really is. 5: the pitched part is the real note-making part and there are several of it (the strings of a guitar, the keys of a piano, the bars of a xylophone). 3: a reasonable stand-in. 1: the real note-making part is missing or drawn as a single piece, so a tune cannot be played on it.
-Also give "tagline": a dry, playful line of at most 7 words about playing this object, with no exclamation mark.
-
-Reply as JSON: {"tagline": string, "quality": number, "voices": [{"part": string, "kind": string, "sound": string, "seconds": number, "motion": string, "direction": string, "tuning": number[] (optional)}]}`,
-  );
+/** Gemini describes every drawn part (sound, and each piece's note on a real instrument). */
+async function fromGemini(object: string, parts: PartCount[]): Promise<Designed | null> {
+  const answer = await askJson<Parameters<typeof describedFrom>[2]>(describePrompt(object, parts));
   if (!answer?.voices) return null;
-
-  const known = new Set(parts.map((p) => p.name));
-  const seen = new Set<string>();
-  const voices: Voice[] = [];
-  for (const v of answer.voices) {
-    if (!v?.part || !known.has(v.part) || seen.has(v.part) || typeof v.sound !== "string") continue;
-    seen.add(v.part);
-    voices.push({
-      part: v.part,
-      kind: v.kind === "pitched" ? "pitched" : "hit",
-      sound: v.sound.slice(0, 220),
-      seconds: Math.min(2, Math.max(0.5, Number(v.seconds) || 1)),
-      motion: MOTIONS.find((m) => m === v.motion),
-      direction: DIRECTIONS.find((d) => d === v.direction),
-      tuning:
-        Array.isArray(v.tuning) && v.tuning.length > 0 && v.tuning.every((n) => Number.isFinite(n) && n >= 24 && n <= 108)
-          ? v.tuning.map((n) => Math.round(n)).sort((a, b) => a - b).slice(0, 96)
-          : undefined,
-    });
-  }
-  if (voices.length === 0) return null;
-  onePitched(voices);
-  for (const v of voices) if (v.kind !== "pitched") delete v.tuning;
-  return {
-    tagline: String(answer.tagline ?? "").slice(0, 80),
-    voices: voices.slice(0, 5),
-    quality: Math.min(5, Math.max(1, Math.round(Number(answer.quality) || 3))),
-  };
+  return describedFrom(object, parts, answer);
 }
 
-/** No Gemini: the most repeated part carries the tune, the next two are percussion. */
-function fallback(object: string, parts: PartCount[]) {
-  const top = [...parts].sort((a, b) => b.count - a.count).slice(0, 3);
-  const voices: Voice[] = top.map((p, i) => ({
-    part: p.name,
-    kind: i === 0 ? "pitched" : "hit",
-    sound: `${p.name} of ${object}, one single short dry isolated ${i === 0 ? "ringing note" : "tap"}`,
-    seconds: i === 0 ? 1.5 : 0.6,
-  }));
-  return { tagline: "", voices };
-}
-
-function onePitched(voices: Voice[]) {
-  const first = voices.find((v) => v.kind === "pitched") ?? voices[0];
-  for (const v of voices) v.kind = v === first ? "pitched" : "hit";
+/** No Gemini: every part plays, the most repeated one carries the tune. */
+function fallback(object: string, parts: PartCount[]): Designed {
+  return describedFrom(object, parts, null);
 }
