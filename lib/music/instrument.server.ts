@@ -61,20 +61,36 @@ function drawRequest(name: string, image?: string): string {
   return `${words}, with each of its strings drawn as its own separate part`;
 }
 
+/** A drawing's shapes, whatever its parts are called. Two drawings with the same shapes share a photo. */
+const shapes = (svg: string) => hashOf([...svg.matchAll(/\sd="([^"]+)"/g)].map((m) => m[1]));
+
+/**
+ * A photo for a saved drawing that has none of its own. Espresso's photo lies exactly over the
+ * drawing it came back with and over no other, and the same words can come back as a different
+ * picture. So the photo is kept only when its drawing has the very shapes of this one; a photo
+ * of some other drawing would not line up, and none is shown instead.
+ */
+async function photoFor(name: string, svg: string): Promise<string | undefined> {
+  const file = `${shapes(svg)}.txt`;
+  const kept = (await cacheRead("photo-by-shape", file))?.toString();
+  if (kept) return kept;
+  const drawn = await draw({ request: name, photo: true }).catch(() => null);
+  if (!drawn?.photo || shapes(drawn.svg) !== shapes(svg)) return undefined;
+  await cacheWrite("photo-by-shape", file, drawn.photo.dataUrl);
+  return drawn.photo.dataUrl;
+}
+
 export async function makeInstrument(name: string, image?: string): Promise<Made> {
   const samples = soundsAvailable();
-  const key = `${hashOf(["v3", name.toLowerCase(), image ?? ""])}.json`;
+  const key = `${hashOf(["v4", name.toLowerCase(), image ?? ""])}.json`;
 
   if (!image) {
     const pinned = await readFile(path.join(PINS, `${slug(name)}.json`), "utf8").catch(() => null);
     if (pinned) {
       const made = JSON.parse(pinned) as { svg: string; design: Designed };
-      let photo = (await cacheRead("instrument-photo", `${slug(name)}.txt`))?.toString();
-      // Side instruments show only their photo, so a pinned one needs one: ask Espresso once.
-      if (!photo) {
-        photo = (await draw({ request: name, photo: true }).catch(() => null))?.photo?.dataUrl;
-        if (photo) await cacheWrite("instrument-photo", `${slug(name)}.txt`, photo);
-      }
+      // Side instruments show their photo in place of the drawing, so it has to be a photo of
+      // this drawing. (The JPEGs saved inside some of these files are damaged and are not used.)
+      const photo = await photoFor(name, made.svg);
       return { svg: made.svg, photo, design: { ...made.design, samples } };
     }
   }
@@ -94,7 +110,6 @@ export async function makeInstrument(name: string, image?: string): Promise<Made
   );
   const good = drawings.flatMap((d) => (d.status === "fulfilled" ? [d.value] : []));
   if (good.length === 0) throw (drawings[0] as PromiseRejectedResult).reason;
-  const pieces = (svg: string) => (svg.match(/data-component-id=/g) ?? []).length;
   const withPhoto = good.find((d) => d.photo);
 
   let best: { made: Made; points: number } | null = null;
@@ -104,8 +119,9 @@ export async function makeInstrument(name: string, image?: string): Promise<Made
     const design = await designFor(name || "the object in the photo", parts);
     const points = score(design, new Map(parts.map((p) => [p.name, p.count])), name);
     if (!best || points > best.points) {
-      // The photo lies over any drawing with the same shapes, whichever request it came with.
-      const photo = withPhoto && pieces(withPhoto.svg) === pieces(drawing.svg) ? withPhoto.photo?.dataUrl : drawing.photo?.dataUrl;
+      // The photo lies over any drawing with the same shapes, whichever request it came with,
+      // and over no other: a drawing with different shapes goes without.
+      const photo = withPhoto && shapes(withPhoto.svg) === shapes(drawing.svg) ? withPhoto.photo?.dataUrl : drawing.photo?.dataUrl;
       best = { made: { svg: drawing.svg, photo, design: { ...design, samples } }, points };
     }
   }
@@ -113,6 +129,5 @@ export async function makeInstrument(name: string, image?: string): Promise<Made
   const made = best?.made ?? { svg: good[0].svg, photo: good[0].photo?.dataUrl, design: { tagline: "", voices: [], samples } };
 
   await cacheWrite("instrument", key, JSON.stringify(made));
-  if (!image && made.photo) await cacheWrite("instrument-photo", `${slug(name)}.txt`, made.photo);
   return made;
 }
