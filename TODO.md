@@ -15,6 +15,20 @@
 - **Mute for every band member.** A band strip above the tracks lists each instrument with its own mute button, so the side instruments can be muted without bringing them to the middle.
 - **Better instruments.** `/api/instrument` replaces the separate draw and design calls. Espresso's shapes are the same on every request but its part names are not, and the names decide how playable the result is, so a new object is requested five times (one with the photo, four without) and Gemini's best-rated naming is kept. Real instruments get their real tuning. Twelve known-good instruments are saved in `data/instruments/` and load instantly: a guitar (six strings added, tuned E A D G B E), a harp (22 strings), a piano, a xylophone, a drum kit, a kalimba, a pan flute, wind chimes, bottles, a coffee machine, a rubber duck, a toaster.
 
+**Third round, same branch (on top of `studio-collage` at 359fcb4):**
+
+- **Real instruments sound like themselves.** Gemini marks the sounding part of a real instrument with a `timbre` (plucked, bowed, piano, mallet, bell, wind, brass, kick, snare, hat, cymbal, tom) and `lib/music/synth.ts` plays it with a built-in model at the exact pitch: a simulated string for guitars and harps, struck partials for bars and bells, synthesized drums. No sound effect is fetched for those parts. Objects that are not instruments still get generated ElevenLabs sounds, now folded to within about a fifth of their own pitch so they stay recognisable.
+- **No more playable bodies.** On a real instrument only parts that make its sound are chosen; a guitar is its six strings and nothing else. A second note-making part keeps its own notes (a piano's black keys).
+- **Hum and beatbox are stricter, and tidied afterwards.** Higher loudness gates, a longer minimum note, faint and stray notes dropped, and the live "hearing" threshold measured against the room. After recording: hummed notes snap to eighths and to the key of the tune, and small gaps are closed; a beatboxed bar is worked out by vote across the bars recorded and repeated to fill the loop. Beatbox hits are named by fixed brightness bands (dark = kick, middle = snare, bright = hat).
+- **Stand-in designs are no longer cached** when Gemini fails, and the design step retries twice.
+- **API check:** all nine routes answer. `/api/tune` and `/api/explain` are not used by any screen; `/api/listen` is only reached through `lib/voice/client.ts`, which no component uses.
+
+**Fourth round (final before recording):**
+
+- **A piano is laid out as a piano.** `Instrument.keyboard` finds the white and black keys, joins the pieces each black key is drawn in, and reads the black-key pattern to find C, so every key gets its true note whatever note the drawing starts on. The home row plays the white keys from C and the row above (W E T Y U O P) plays the black keys between them. Espresso's three-octave keyboard has black keys in the wrong groups, so "a piano keyboard" now uses the saved one-octave piano, which is drawn correctly.
+- **A violin with strings.** Espresso draws a violin without them, as it does a guitar; the saved violin has four added, tuned G D A E, with a bowed sound that sustains while held.
+- **A playhead on the track.** A line travels across the instrument's track in time with the loop.
+
 The original notes follow.
 
 Open work on the studio (`studio-collage` branch). Each item says what is missing and where the existing code to start from lives.

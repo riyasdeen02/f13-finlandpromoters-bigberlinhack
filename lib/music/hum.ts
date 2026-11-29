@@ -70,7 +70,7 @@ function pitchAt(data: Float32Array, at: number, rate: number): number | null {
     // Breathy voices never get a clean dip: take the deepest one if it is still convincing.
     let low = tauMin;
     for (let t = tauMin; t <= tauMax; t++) if (norm[t] < norm[low]) low = t;
-    if (norm[low] > 0.42) return null;
+    if (norm[low] > 0.32) return null;
     best = low;
   }
   const a = norm[best - 1];
@@ -84,6 +84,8 @@ interface Heard {
   start: number;
   end: number;
   pitch: number;
+  /** How loud the note was at its loudest. */
+  level: number;
 }
 
 /** One sung note: when it starts and ends, in seconds from the start of the recording, and its pitch. */
@@ -130,7 +132,7 @@ function listen(samples: Float32Array, sampleRate: number): (Heard & { midi: num
   const top = percentile(all, 0.95);
   if (top < 0.003) return [];
   // Without pauses there is no quiet stretch to measure, so the gate never rises past a third of the loud level.
-  const gate = Math.min(Math.max(floor * 2.5, top * 0.07), top * 0.35);
+  const gate = Math.min(Math.max(floor * 3, top * 0.14), top * 0.35);
 
   const pitch: (number | null)[] = new Array(count).fill(null);
   for (let f = 0; f < count; f++) {
@@ -169,9 +171,10 @@ function listen(samples: Float32Array, sampleRate: number): (Heard & { midi: num
   let silent = 0;
   let moved: number[] = [];
   const close = (end: number) => {
-    if (start >= 0 && end - start >= 9 && run.length >= 6) {
+    // A real sung note lasts at least an eighth of a second; anything shorter is a click or a breath.
+    if (start >= 0 && end - start >= 13 && run.length >= 9) {
       const core = run.slice(Math.floor(run.length * 0.25), Math.ceil(run.length * 0.85));
-      heard.push({ start, end, pitch: median(core.length ? core : run) });
+      heard.push({ start, end, pitch: median(core.length ? core : run), level: peak });
     }
     start = -1;
     run = [];
@@ -222,6 +225,16 @@ function listen(samples: Float32Array, sampleRate: number): (Heard & { midi: num
     }
   }
   close(count);
+  if (heard.length < 1) return [];
+
+  // Faint notes are the room, not the singer; a note far from all the others is a mis-reading.
+  if (heard.length >= 3) {
+    const usual = median(heard.map((n) => n.level));
+    const middlePitch = median(heard.map((n) => n.pitch));
+    for (let i = heard.length - 1; i >= 0; i--) {
+      if (heard[i].level < usual * 0.3 || Math.abs(heard[i].pitch - middlePitch) > 14) heard.splice(i, 1);
+    }
+  }
   if (heard.length < 1) return [];
 
   // 4. Remove the singer's own tuning (how far from piano pitch they sit, on average).

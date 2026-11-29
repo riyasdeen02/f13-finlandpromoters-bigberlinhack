@@ -112,6 +112,7 @@ export function InstrumentPanel({
   onUndo,
   harmony,
   onHarmony,
+  position,
 }: {
   name: string;
   role: Role;
@@ -123,6 +124,8 @@ export function InstrumentPanel({
   onRecord: () => void;
   /** Present when there is a take to go back from. */
   onUndo?: () => void;
+  /** Where the loop is, in beats, or -1 when stopped: drives the line across the track. */
+  position?: () => number;
   onRole: (role: Role) => void;
   rhythmPreset: string;
   onRhythmPreset: (preset: string) => void;
@@ -174,7 +177,7 @@ export function InstrumentPanel({
             </label>
           )}
         </div>
-        <TrackLane track={track} />
+        <TrackLane track={track} position={position} />
         {source === "harmony" && <p className="text-caption">Each note of the melody played as a chord, in the track&apos;s key.</p>}
       </div>
     </section>

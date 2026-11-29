@@ -24,7 +24,7 @@ export const soundsAvailable = () => Boolean(process.env.ELEVENLABS_API_KEY);
 export async function makeSound(text: string, seconds: number): Promise<Buffer | null> {
   const key = process.env.ELEVENLABS_API_KEY;
   if (!key) return null;
-  const name = `${hashOf([text, seconds])}.mp3`;
+  const name = `${hashOf(["v2", text, seconds])}.mp3`;
   const hit = await cacheRead("sounds", name);
   if (hit) return hit;
 
@@ -34,7 +34,7 @@ export async function makeSound(text: string, seconds: number): Promise<Buffer |
         const response = await fetch(URL, {
           method: "POST",
           headers: { "xi-api-key": key, "Content-Type": "application/json" },
-          body: JSON.stringify({ text, duration_seconds: seconds, prompt_influence: 0.5 }),
+          body: JSON.stringify({ text, duration_seconds: seconds, prompt_influence: 0.75 }),
           signal: AbortSignal.timeout(60_000),
           cache: "no-store",
         });

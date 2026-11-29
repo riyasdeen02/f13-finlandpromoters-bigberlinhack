@@ -1,3 +1,6 @@
+"use client";
+
+import { useEffect, useRef } from "react";
 import { DRUM_VOICES, LOOP_BARS, LOOP_BEATS, type Track } from "@/lib/music/library";
 
 /** The drum voices a track uses, in vocabulary order: one row each. */
@@ -43,11 +46,35 @@ export function LoopNotes({ track, minHeight = 4 }: { track: Track; minHeight?: 
   );
 }
 
+/** A line that travels across the track with the music, showing which note is sounding. */
+function Playhead({ position }: { position: () => number }) {
+  const line = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    let frame = 0;
+    const tick = () => {
+      const at = position();
+      const el = line.current;
+      if (el) {
+        el.style.opacity = at < 0 ? "0" : "1";
+        if (at >= 0) el.style.left = `${((at % LOOP_BEATS) / LOOP_BEATS) * 100}%`;
+      }
+      frame = requestAnimationFrame(tick);
+    };
+    frame = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(frame);
+  }, [position]);
+  return (
+    <span ref={line} aria-hidden="true" className="pointer-events-none absolute inset-y-0 z-10 -ml-px w-0.5 bg-ember opacity-0">
+      <span className="absolute -top-px left-1/2 size-2.5 -translate-x-1/2 rounded-full bg-ember" />
+    </span>
+  );
+}
+
 /**
  * One instrument's own track, drawn like a MIDI roll: bars and beats across, pitch (or drum) up.
  * Melodies use the notes' own range; drums get one row each.
  */
-export function TrackLane({ track }: { track: Track }) {
+export function TrackLane({ track, position }: { track: Track; position?: () => number }) {
   return (
     <div className="flex overflow-hidden rounded-[20px] border border-carbon bg-paper-white">
       {track.kind === "drums" && track.notes.length > 0 && (
@@ -66,6 +93,7 @@ export function TrackLane({ track }: { track: Track }) {
         aria-label={`${track.notes.length} notes over ${LOOP_BARS} bars`}
       >
         <LoopNotes track={track} />
+        {position && <Playhead position={position} />}
         {track.notes.length === 0 && (
           <span className="absolute inset-0 flex items-center justify-center text-caption font-bold text-carbon/70">
             Record, or pick a song
