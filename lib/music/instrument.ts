@@ -154,11 +154,9 @@ export class Instrument {
       }
       const centre = median(keys.map((k) => k.midi));
       this.voices.set(voice.part, { voice, keys, base: mtof(centre), shift: 0 });
-      // A real instrument can have several note-making parts (a piano's white and black keys).
-      if (voice.kind === "pitched") this.melody.push(...keys);
+      if (voice.kind === "pitched") this.melody = keys;
       else this.beats.push(keys[0]);
     }
-    this.melody.sort((a, b) => a.midi - b.midi);
 
     this.adopt(svg);
     this.labelNotes();
@@ -210,11 +208,8 @@ export class Instrument {
     const size = Math.min(u * 4, Math.max(u * 3, gap * 0.8));
     // Pieces packed tighter than a label (guitar strings) get their names in a row just past their
     // far end, spread apart and centred on them; roomier pieces (keys, bars) carry their own name.
-    // Names now carry the octave ("C#4"): give each one the room its longest name needs.
-    const chars = Math.max(...along.map((k) => `${noteName(k.midi)}${Math.floor(k.midi / 12) - 1}`.length));
-    const width = size * (0.62 * chars + 0.35);
-    const dense = gap < width;
-    const spread = Math.max(gap, width);
+    const dense = gap < size * 1.15;
+    const spread = Math.max(gap, size * 1.2);
     const mid = (along.length - 1) / 2;
     const centre =
       along.reduce((sum, k) => sum + (tall ? k.cx : k.cy), 0) / along.length;
@@ -240,7 +235,7 @@ export class Instrument {
       }
       text.setAttribute("x", String(x));
       text.setAttribute("y", String(y));
-      text.textContent = `${noteName(key.midi)}${Math.floor(key.midi / 12) - 1}`;
+      text.textContent = noteName(key.midi);
       group.append(text);
     });
     this.overlay.prepend(group);

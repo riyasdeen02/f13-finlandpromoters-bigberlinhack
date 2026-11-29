@@ -13,11 +13,36 @@ export interface Made {
   design: Design;
 }
 
+/** How many drawings to ask for. The same words can come back rich or poor in parts. */
+const TRIES = 5;
+
 /** Instruments played on their strings. Their drawings must have the strings as separate parts. */
 const STRINGED =
   /\b(guitar|violin|viola|cello|double bass|bass guitar|ukulele|banjo|mandolin|harp|lute|sitar|zither|lyre|koto|balalaika|bouzouki|dulcimer|fiddle)\b/i;
+const STRING_PART = /\bstrings?\b/i;
+const FRET_PART = /\bfrets?\b/i;
 const PINS = path.join(process.cwd(), "data", "instruments");
 const slug = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+
+/**
+ * How good a drawing is as an instrument. Gemini's own rating counts most: it knows a guitar is
+ * played on its strings, not its frets. After that, how many separate pieces the melody part
+ * has (a harp drawn as one "strings" shape cannot play a tune) and how many other parts play.
+ */
+export function score(design: Designed, counts: Map<string, number>, object = ""): number {
+  const melody = design.voices.find((v) => v.kind === "pitched");
+  const keys = melody ? (counts.get(melody.part) ?? 0) : 0;
+  const hits = design.voices.filter((v) => v.kind === "hit").length;
+  let points = (design.quality ?? 3) * 10 + Math.min(keys, 16) * 2 + hits * 2 - (keys <= 1 ? 12 : 0);
+  // Gemini's rating is not enough on its own: it has rated a guitar played on its frets 5 of 5.
+  // Frets are never what you play, and when the strings are drawn they must be the melody.
+  const hasStrings = [...counts.keys()].some((name) => STRING_PART.test(name));
+  if (melody && FRET_PART.test(melody.part)) points -= 40;
+  if (hasStrings && !(melody && STRING_PART.test(melody.part))) points -= 40;
+  // A string instrument drawn without its strings loses to any drawing of it that has them.
+  if (STRINGED.test(object) && !hasStrings) points -= 30;
+  return points;
+}
 
 /**
  * Turn a name (or a photo) into an instrument: the drawing, its photo, and which parts play.
@@ -38,7 +63,7 @@ function drawRequest(name: string, image?: string): string {
 
 export async function makeInstrument(name: string, image?: string): Promise<Made> {
   const samples = soundsAvailable();
-  const key = `${hashOf(["v4-single", name.toLowerCase(), image ?? ""])}.json`;
+  const key = `${hashOf(["v3", name.toLowerCase(), image ?? ""])}.json`;
 
   if (!image) {
     const pinned = await readFile(path.join(PINS, `${slug(name)}.json`), "utf8").catch(() => null);
@@ -54,14 +79,33 @@ export async function makeInstrument(name: string, image?: string): Promise<Made
     return { ...made, design: { ...made.design, samples } };
   }
 
-  // One drawing, with its photo, then Gemini's design of its parts.
-  const drawing = await draw({ request: drawRequest(name, image), image, photo: true });
-  const parts = countParts(drawing.svg);
-  // No named parts: hand the drawing back anyway, and the page will say it cannot be played.
-  const design = parts.length
-    ? await designFor(name || "the object in the photo", parts)
-    : { tagline: "", voices: [] };
-  const made: Made = { svg: drawing.svg, photo: drawing.photo?.dataUrl, design: { ...design, samples } };
+  // The shapes of a drawing come back the same each time; what varies is how its parts are
+  // named and split, and that decides how well it plays. So one request also asks for the photo
+  // (the slow part) and the others, side by side, only for the drawing. A photo of a real
+  // object is drawn once: it is that exact thing.
+  const tries = image ? 1 : TRIES;
+  const drawings = await Promise.allSettled(
+    Array.from({ length: tries }, (_, i) => draw({ request: drawRequest(name, image), image, photo: i === 0, fresh: i > 0 })),
+  );
+  const good = drawings.flatMap((d) => (d.status === "fulfilled" ? [d.value] : []));
+  if (good.length === 0) throw (drawings[0] as PromiseRejectedResult).reason;
+  const pieces = (svg: string) => (svg.match(/data-component-id=/g) ?? []).length;
+  const withPhoto = good.find((d) => d.photo);
+
+  let best: { made: Made; points: number } | null = null;
+  for (const drawing of good) {
+    const parts = countParts(drawing.svg);
+    if (parts.length === 0) continue;
+    const design = await designFor(name || "the object in the photo", parts);
+    const points = score(design, new Map(parts.map((p) => [p.name, p.count])), name);
+    if (!best || points > best.points) {
+      // The photo lies over any drawing with the same shapes, whichever request it came with.
+      const photo = withPhoto && pieces(withPhoto.svg) === pieces(drawing.svg) ? withPhoto.photo?.dataUrl : drawing.photo?.dataUrl;
+      best = { made: { svg: drawing.svg, photo, design: { ...design, samples } }, points };
+    }
+  }
+  // No named parts in any drawing: hand back the first, and the page will say it cannot be played.
+  const made = best?.made ?? { svg: good[0].svg, photo: good[0].photo?.dataUrl, design: { tagline: "", voices: [], samples } };
 
   await cacheWrite("instrument", key, JSON.stringify(made));
   if (!image && made.photo) await cacheWrite("instrument-photo", `${slug(name)}.txt`, made.photo);
