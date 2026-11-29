@@ -87,10 +87,6 @@ export function Stage({
   onAdd,
   onDrawing,
   muted,
-  onMute,
-  onSubstitute,
-  canRestore,
-  onRestore,
 }: {
   /** In the order they were added. DOM order stays stable so moves animate. */
   items: Instrument[];
@@ -102,10 +98,6 @@ export function Stage({
   /** A drawing is in the page as live SVG: make its parts playable. */
   onDrawing?: (id: string, el: SVGSVGElement) => void;
   muted?: Record<string, boolean>;
-  onMute?: (id: string) => void;
-  onSubstitute?: (id: string) => void;
-  canRestore?: Record<string, boolean>;
-  onRestore?: (id: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
@@ -162,31 +154,6 @@ export function Stage({
             </div>
           );
         })}
-      {box && order[0] && onMute && onSubstitute && (() => {
-        const heroId = order[0];
-        const heroSlot = slots[Math.max(0, order.indexOf(heroId))];
-        if (!heroSlot) return null;
-        return (
-          <div
-            role="group"
-            aria-label="Instrument controls"
-            className="absolute z-30 flex -translate-x-1/2 gap-1.5"
-            style={{ left: heroSlot.x, top: Math.max(0, heroSlot.y - heroSlot.side / 2 - 42) }}
-          >
-            <button type="button" aria-pressed={!!muted?.[heroId]} onClick={() => onMute(heroId)} className="pill aria-pressed:bg-sunburst aria-pressed:text-carbon">
-              {muted?.[heroId] ? "Muted" : "Mute"}
-            </button>
-            <button type="button" onClick={() => onSubstitute(heroId)} className="pill">
-              Substitute
-            </button>
-            {canRestore?.[heroId] && onRestore && (
-              <button type="button" onClick={() => onRestore(heroId)} className="pill hover:bg-mint-pop">
-                Switch back
-              </button>
-            )}
-          </div>
-        );
-      })()}
       {box && addSlot && (
         <button
           type="button"

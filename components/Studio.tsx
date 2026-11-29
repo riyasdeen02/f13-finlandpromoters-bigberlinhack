@@ -385,14 +385,6 @@ export default function Studio() {
             onAdd={full ? undefined : openAdd}
             onDrawing={onDrawing}
             muted={muted}
-            onMute={(id) => setMuted((all) => ({ ...all, [id]: !all[id] }))}
-            onSubstitute={(id) => {
-              setSubstituteId(id);
-              setName("");
-              spotlight.current?.showModal();
-            }}
-            canRestore={Object.fromEntries(Object.entries(previous).map(([id, stack]) => [id, stack.length > 0]))}
-            onRestore={restorePrevious}
           />
           <div className="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-1.5 overflow-x-auto px-1 py-2" role="tablist" aria-label="Band tracks">
             {tracks.map((track) => (
@@ -423,6 +415,14 @@ export default function Studio() {
                   onRole={(next) => setRoles((all) => ({ ...all, [heroItem.id]: next }))}
                   rhythmPreset={activeTrack?.rhythmPreset ?? ""}
                   onRhythmPreset={setTrackRhythm}
+                  muted={!!muted[heroItem.id]}
+                  onMute={() => setMuted((all) => ({ ...all, [heroItem.id]: !all[heroItem.id] }))}
+                  onSubstitute={() => {
+                    setSubstituteId(heroItem.id);
+                    setName("");
+                    spotlight.current?.showModal();
+                  }}
+                  onRestore={(previous[heroItem.id]?.length ?? 0) > 0 ? () => restorePrevious(heroItem.id) : undefined}
                 />
               );
             })()}

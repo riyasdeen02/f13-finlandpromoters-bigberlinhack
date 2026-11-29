@@ -66,6 +66,10 @@ export function InstrumentPanel({
   onRole,
   rhythmPreset,
   onRhythmPreset,
+  muted,
+  onMute,
+  onSubstitute,
+  onRestore,
 }: {
   name: string;
   role: Role;
@@ -73,6 +77,12 @@ export function InstrumentPanel({
   onRole: (role: Role) => void;
   rhythmPreset: string;
   onRhythmPreset: (preset: string) => void;
+  muted: boolean;
+  onMute: () => void;
+  /** Swap this instrument for another object, keeping its place and track. */
+  onSubstitute: () => void;
+  /** Go back to the instrument it replaced; missing when there is none. */
+  onRestore?: () => void;
 }) {
   return (
     <section aria-label={`${name || "Instrument"} track`} className="mx-auto mb-[max(12px,env(safe-area-inset-bottom))] flex w-full max-w-3xl shrink-0 flex-col gap-3 rounded-[30px] border border-carbon bg-paper-white p-3 sm:p-5">
@@ -85,6 +95,19 @@ export function InstrumentPanel({
                 {r.label}
               </Chip>
             ))}
+          </div>
+          <div role="group" aria-label="Instrument controls" className="flex gap-1.5">
+            <button type="button" aria-pressed={muted} onClick={onMute} className="pill aria-pressed:bg-sunburst aria-pressed:text-carbon">
+              {muted ? "Muted" : "Mute"}
+            </button>
+            <button type="button" onClick={onSubstitute} className="pill">
+              Substitute
+            </button>
+            {onRestore && (
+              <button type="button" onClick={onRestore} className="pill hover:bg-mint-pop">
+                Switch back
+              </button>
+            )}
           </div>
         </div>
       </div>
