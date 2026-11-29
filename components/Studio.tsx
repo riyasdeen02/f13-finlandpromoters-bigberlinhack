@@ -684,6 +684,7 @@ export default function Studio() {
                   takeProblem={takeProblem}
                   onRecord={recordTake}
                   onUndo={ownTake(heroItem.id, role) ? undoTake : undefined}
+                  position={position}
                   onRole={(next) => setRoles((all) => ({ ...all, [heroItem.id]: next }))}
                   rhythmPreset={activeTrack?.rhythmPreset ?? ""}
                   onRhythmPreset={setTrackRhythm}

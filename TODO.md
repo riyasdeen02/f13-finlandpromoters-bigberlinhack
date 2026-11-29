@@ -23,6 +23,12 @@
 - **Stand-in designs are no longer cached** when Gemini fails, and the design step retries twice.
 - **API check:** all nine routes answer. `/api/tune` and `/api/explain` are not used by any screen; `/api/listen` is only reached through `lib/voice/client.ts`, which no component uses.
 
+**Fourth round (final before recording):**
+
+- **A piano is laid out as a piano.** `Instrument.keyboard` finds the white and black keys, joins the pieces each black key is drawn in, and reads the black-key pattern to find C, so every key gets its true note whatever note the drawing starts on. The home row plays the white keys from C and the row above (W E T Y U O P) plays the black keys between them. Espresso's three-octave keyboard has black keys in the wrong groups, so "a piano keyboard" now uses the saved one-octave piano, which is drawn correctly.
+- **A violin with strings.** Espresso draws a violin without them, as it does a guitar; the saved violin has four added, tuned G D A E, with a bowed sound that sustains while held.
+- **A playhead on the track.** A line travels across the instrument's track in time with the loop.
+
 The original notes follow.
 
 Open work on the studio (`studio-collage` branch). Each item says what is missing and where the existing code to start from lives.

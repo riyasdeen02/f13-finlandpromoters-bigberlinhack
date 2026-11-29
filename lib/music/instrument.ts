@@ -136,6 +136,8 @@ export class Instrument {
   private off = new WeakMap<Element, ReturnType<typeof setTimeout>>();
   private byEl = new Map<Element, Key>();
   melody: Key[] = [];
+  /** The white keys of a piano keyboard, left to right, when the object is one. */
+  private whites: Key[] = [];
   beats: Key[] = [];
   /** Which computer key plays which piece. */
   byLetter = new Map<string, Key>();
@@ -160,7 +162,9 @@ export class Instrument {
     this.overlay.setAttribute("class", "overlay");
     this.lights = document.createElementNS(NS, "g");
     this.overlay.append(this.lights);
+    const laidOut = this.keyboard(svg, design);
     for (const voice of design.voices) {
+      if (laidOut.has(voice.part)) continue;
       const els = [...svg.querySelectorAll<SVGGElement>("g[data-part]")].filter(
         (el) => el.dataset.part === voice.part,
       );
@@ -183,12 +187,27 @@ export class Instrument {
     this.adopt(svg);
     this.labelNotes();
 
-    // Home row plays the melody (spread evenly if there are more pieces than letters), bottom row the beats.
-    const span = Math.min(MELODY_KEYS.length, this.melody.length);
-    for (let i = 0; i < span; i++) {
-      const index = span === 1 ? 0 : Math.round((i * (this.melody.length - 1)) / (span - 1));
-      this.byLetter.set(MELODY_KEYS[i], this.melody[index]);
+    if (this.whites.length) {
+      // A piano on a computer keyboard, the usual way: the home row is the white keys from a C,
+      // and the row above holds the black keys, sitting between them as on the real thing.
+      const firstC = this.whites.findIndex((k) => k.midi % 12 === 0);
+      const from = Math.max(0, firstC);
+      const above = ["w", "e", "", "t", "y", "u", "", "o", "p", "", ""];
+      for (let i = 0; i < MELODY_KEYS.length && from + i < this.whites.length; i++) {
+        const white = this.whites[from + i];
+        this.byLetter.set(MELODY_KEYS[i], white);
+        const sharp = this.melody.find((k) => k.midi === white.midi + 1 && k !== white && !this.whites.includes(k));
+        if (sharp && above[i]) this.byLetter.set(above[i], sharp);
+      }
+    } else {
+      // Home row plays the melody (spread evenly if there are more pieces than letters).
+      const span = Math.min(MELODY_KEYS.length, this.melody.length);
+      for (let i = 0; i < span; i++) {
+        const index = span === 1 ? 0 : Math.round((i * (this.melody.length - 1)) / (span - 1));
+        this.byLetter.set(MELODY_KEYS[i], this.melody[index]);
+      }
     }
+    // The bottom row plays the beats.
     this.beats.slice(0, BEAT_KEYS.length).forEach((key, i) => this.byLetter.set(BEAT_KEYS[i], key));
 
     // Small letter badges on the drawing show which key plays what.
@@ -214,16 +233,118 @@ export class Instrument {
   }
 
   /**
+   * A piano keyboard, laid out as a real one. The white and black keys are found in the drawing
+   * and read left to right; the pattern of black keys (in twos and threes) says which white key
+   * is C, so every key gets its true note, whichever note the drawing happens to start on.
+   * Returns the part names it took care of.
+   */
+  private keyboard(svg: SVGSVGElement, design: Design): Set<string> {
+    const done = new Set<string>();
+    const all = [...svg.querySelectorAll<SVGGElement>("g[data-part]")];
+    const names = [...new Set(all.map((el) => el.dataset.part ?? ""))];
+    const whiteName = names.find((n) => /white.*key|natural key|ivory key/i.test(n));
+    const blackName = names.find((n) => /black.*key|sharp key|ebony key/i.test(n));
+    const voice = design.voices.find((v) => v.part === whiteName) ?? design.voices.find((v) => v.part === blackName);
+    if (!whiteName || !blackName || !voice) return done;
+
+    const whites = joinPieces(all.filter((el) => el.dataset.part === whiteName), this.unit * 0.6).sort(
+      (a, b) => a.box.x + a.box.width / 2 - (b.box.x + b.box.width / 2),
+    );
+    if (whites.length < 5) return done;
+    const width = median(whites.map((w) => w.box.width));
+
+    // A black key is often drawn in two or three pieces (its top, its front face): pieces whose
+    // centres are closer than half a white key belong to the same key.
+    const bits = all
+      .filter((el) => el.dataset.part === blackName)
+      .map((el) => ({ el, box: el.getBBox() }))
+      .sort((a, b) => a.box.x + a.box.width / 2 - (b.box.x + b.box.width / 2));
+    const blacks: Piece[] = [];
+    for (const bit of bits) {
+      const cx = bit.box.x + bit.box.width / 2;
+      const last = blacks[blacks.length - 1];
+      if (last && Math.abs(last.box.x + last.box.width / 2 - cx) < width * 0.5) {
+        const x = Math.min(last.box.x, bit.box.x);
+        const y = Math.min(last.box.y, bit.box.y);
+        const right = Math.max(last.box.x + last.box.width, bit.box.x + bit.box.width);
+        const bottom = Math.max(last.box.y + last.box.height, bit.box.y + bit.box.height);
+        if (bit.box.width * bit.box.height > last.el.getBBox().width * last.el.getBBox().height) last.el = bit.el;
+        last.els.push(bit.el);
+        last.box = new DOMRect(x, y, right - x, bottom - y);
+      } else blacks.push({ el: bit.el, els: [bit.el], box: bit.box });
+    }
+
+    // Which white keys have a black key to their right.
+    const sharpAfter = whites.map(() => false);
+    const leftOf = blacks.map((b) => {
+      const cx = b.box.x + b.box.width / 2;
+      let at = -1;
+      whites.forEach((w, i) => {
+        if (w.box.x + w.box.width / 2 < cx) at = i;
+      });
+      if (at >= 0) sharpAfter[at] = true;
+      return at;
+    });
+    // C D E F G A B: black keys follow all but E and B. Find the starting note that fits.
+    const pattern = [true, true, false, true, true, true, false];
+    let start = 0;
+    let bestFit = -1;
+    for (let k = 0; k < 7; k++) {
+      let fit = 0;
+      for (let i = 0; i < whites.length - 1; i++) if (sharpAfter[i] === pattern[(i + k) % 7]) fit++;
+      if (fit > bestFit) {
+        bestFit = fit;
+        start = k;
+      }
+    }
+    const steps = [0, 2, 4, 5, 7, 9, 11];
+    const relative = whites.map((_, i) => 12 * Math.floor((i + start) / 7) + steps[(i + start) % 7]);
+    // Middle C sits near the middle of the keyboard.
+    const base = 12 * Math.round((62 - relative[Math.floor(relative.length / 2)]) / 12);
+
+    const asKey = (piece: Piece, part: string, midi: number): Key => ({
+      el: piece.el,
+      els: piece.els,
+      part,
+      kind: "pitched",
+      midi,
+      rate: 1,
+      cx: piece.box.x + piece.box.width / 2,
+      cy: piece.box.y + piece.box.height / 2,
+      top: piece.box.y,
+      box: { x: piece.box.x, y: piece.box.y, w: piece.box.width, h: piece.box.height },
+    });
+    const whiteKeys = whites.map((w, i) => asKey(w, whiteName, base + relative[i]));
+    const blackKeys = blacks.flatMap((b, i) => (leftOf[i] >= 0 ? [asKey(b, blackName, whiteKeys[leftOf[i]].midi + 1)] : []));
+    for (const key of [...whiteKeys, ...blackKeys]) {
+      for (const el of key.els) {
+        el.dataset.key = "pitched";
+        this.byEl.set(el, key);
+      }
+    }
+    const sound: Voice = { ...voice, kind: "pitched", timbre: voice.timbre ?? "piano", motion: "press", direction: "down" };
+    const centre = mtof(median(whiteKeys.map((k) => k.midi)));
+    this.voices.set(whiteName, { voice: { ...sound, part: whiteName }, keys: whiteKeys, base: centre, shift: 0 });
+    this.voices.set(blackName, { voice: { ...sound, part: blackName }, keys: blackKeys, base: centre, shift: 0 });
+    this.melody = [...whiteKeys, ...blackKeys].sort((a, b) => a.midi - b.midi);
+    this.whites = whiteKeys;
+    done.add(whiteName).add(blackName);
+    return done;
+  }
+
+  /**
    * Write each melody piece's note name on it (C, D, E… or E A D G B E on a guitar), from the
    * tuning Gemini gave for real instruments. Sized to the spacing between pieces, and staggered
    * when they sit close together (strings), so neighbours never collide. The page decides when
    * they show (the instrument in the middle only).
    */
   private labelNotes() {
-    if (this.melody.length < 2) return;
+    // On a keyboard only the white keys carry a name, as on a beginner's piano.
+    const named = this.whites.length ? this.whites : this.melody;
+    if (named.length < 2) return;
     const u = this.unit;
-    const tall = this.melody.filter((k) => k.box.h >= k.box.w).length >= this.melody.length / 2;
-    const along = [...this.melody].sort((a, b) => (tall ? a.cx - b.cx : a.cy - b.cy));
+    const tall = named.filter((k) => k.box.h >= k.box.w).length >= named.length / 2;
+    const along = [...named].sort((a, b) => (tall ? a.cx - b.cx : a.cy - b.cy));
     const gaps = along.slice(1).map((k, i) => Math.abs(tall ? k.cx - along[i].cx : k.cy - along[i].cy));
     const gap = gaps.length ? [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)] : u * 4;
     // Readable even when the instrument is drawn small: never below about 3% of the drawing.
