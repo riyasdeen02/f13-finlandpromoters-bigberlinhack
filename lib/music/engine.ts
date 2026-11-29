@@ -1,5 +1,9 @@
 "use client";
 import { mtof } from "./notes";
+import { loudness } from "./take";
+
+/** How loud every recorded sound is made, to the ear (see `loudness`). */
+const LOUD = 0.03;
 
 /** Everything that makes sound in the browser. One per page. */
 export class Engine {
@@ -13,7 +17,9 @@ export class Engine {
     this.ctx = new AudioContext();
     const squash = this.ctx.createDynamicsCompressor();
     this.out = this.ctx.createGain();
-    this.out.gain.value = 0.9;
+    // Sounds are levelled by ear, which leaves the bright ones well below full scale: the
+    // output makes up for it.
+    this.out.gain.value = 1.3;
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 1024;
     this.scratch = new Float32Array(this.analyser.fftSize);
@@ -40,7 +46,10 @@ export class Engine {
 
   /**
    * Generated sounds arrive at very different volumes, some with a pause before they start.
-   * Cut the pause and bring every sound up to the same peak level.
+   * Cut the pause and bring every sound to the same loudness. Loudness as the ear hears it,
+   * not the height of the waveform: at the same peak a cymbal is ten times as loud as a bass
+   * drum. So bright sounds are turned down to a common level, and dull ones (which cannot
+   * reach it without distorting) are taken as high as they will go.
    */
   tidy(buffer: AudioBuffer): AudioBuffer {
     const first = buffer.getChannelData(0);
@@ -50,7 +59,8 @@ export class Engine {
     let start = 0;
     while (start < first.length && Math.abs(first[start]) < peak * 0.03) start++;
     start = Math.max(0, start - Math.floor(buffer.sampleRate * 0.004));
-    const gain = Math.min(60, 0.9 / peak);
+    const heard = loudness(first, buffer.sampleRate);
+    const gain = Math.min(60, 0.95 / peak, heard > 0 ? LOUD / heard : Infinity);
     const out = this.ctx.createBuffer(buffer.numberOfChannels, buffer.length - start, buffer.sampleRate);
     for (let c = 0; c < buffer.numberOfChannels; c++) {
       const from = buffer.getChannelData(c);
@@ -66,14 +76,18 @@ export class Engine {
   }
 
   /** Play a recorded sound at an exact time on the audio clock, for the band's loop. */
-  sampleAt(buffer: AudioBuffer, rate: number, gain: number, when: number) {
+  sampleAt(buffer: AudioBuffer, rate: number, gain: number, when: number, ring?: number) {
     const src = this.ctx.createBufferSource();
     const amp = this.ctx.createGain();
     src.buffer = buffer;
     src.playbackRate.value = rate;
-    amp.gain.value = gain;
+    amp.gain.setValueAtTime(gain, when);
+    // With `ring`, the sound is cut short after that many seconds: a cymbal tapped lightly
+    // and often (a ride pattern) must not ring out in full every time.
+    if (ring !== undefined) amp.gain.setTargetAtTime(0, when + ring, 0.08);
     src.connect(amp).connect(this.out);
     src.start(when);
+    if (ring !== undefined) src.stop(when + ring + 0.6);
   }
 
   /** A count-in tick at an exact time, higher on the first beat. */

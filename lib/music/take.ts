@@ -111,8 +111,55 @@ function fft(re: Float32Array, im: Float32Array) {
   }
 }
 
+/**
+ * How loud a sound is to the ear, as against how tall its waveform is. Two sounds with the same
+ * peak are not equally loud: the ear is far more sensitive around 2 to 5 kHz than at 100 Hz, so
+ * a cymbal at the same peak as a bass drum drowns it, all the more on a laptop or a phone,
+ * whose speakers barely reproduce anything below 200 Hz. Each frequency's energy is weighted by
+ * how well it is heard (the standard A-weighting curve), over the loudest fifth of a second.
+ */
+export function loudness(samples: Float32Array, rate: number): number {
+  const size = 2048;
+  let peak = 0;
+  let at = 0;
+  for (let i = 0; i < samples.length; i += 4) {
+    const v = Math.abs(samples[i]);
+    if (v > peak) {
+      peak = v;
+      at = i;
+    }
+  }
+  const heard = (hz: number) => {
+    const f2 = hz * hz;
+    const a = (12194 ** 2 * f2 * f2) / ((f2 + 20.6 ** 2) * Math.sqrt((f2 + 107.7 ** 2) * (f2 + 737.9 ** 2)) * (f2 + 12194 ** 2));
+    // a is the A-weighting as an amplitude ratio (about 1 at 1 kHz); squared, it weights power.
+    return (a * 1.2589) ** 2;
+  };
+  let loudest = 0;
+  const re = new Float32Array(size);
+  const im = new Float32Array(size);
+  for (let frame = 0; frame < 4; frame++) {
+    const from = Math.max(0, at - size / 4) + frame * size;
+    if (from + size > samples.length && frame > 0) break;
+    for (let i = 0; i < size; i++) {
+      const hann = 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (size - 1));
+      re[i] = (samples[from + i] ?? 0) * hann;
+      im[i] = 0;
+    }
+    fft(re, im);
+    let total = 0;
+    for (let k = 1; k < size / 2; k++) {
+      const hz = (k * rate) / size;
+      if (hz < 30 || hz > 16000) continue;
+      total += (re[k] * re[k] + im[k] * im[k]) * heard(hz);
+    }
+    loudest = Math.max(loudest, total);
+  }
+  return Math.sqrt(loudest) / size;
+}
+
 /** Where a sound's energy sits, in Hz: low for a "boom", high for a "tss". */
-function brightness(samples: Float32Array, at: number, rate: number): number {
+export function brightness(samples: Float32Array, at: number, rate: number): number {
   const size = 2048;
   const re = new Float32Array(size);
   const im = new Float32Array(size);

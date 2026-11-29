@@ -21,10 +21,12 @@ async function slot<T>(job: () => Promise<T>): Promise<T> {
 export const soundsAvailable = () => Boolean(process.env.ELEVENLABS_API_KEY);
 
 /** One short sound effect as MP3 bytes, made by ElevenLabs and cached on disk. */
-export async function makeSound(text: string, seconds: number): Promise<Buffer | null> {
+export async function makeSound(text: string, seconds: number, take = 0): Promise<Buffer | null> {
   const key = process.env.ELEVENLABS_API_KEY;
   if (!key) return null;
-  const name = `${hashOf(["v2", text, seconds])}.mp3`;
+  // The generator answers the same words differently each time, and sometimes wrongly. A later
+  // `take` is another attempt at the same sound, asked for when the first was not what was wanted.
+  const name = `${hashOf(take ? ["v2", text, seconds, take] : ["v2", text, seconds])}.mp3`;
   const hit = await cacheRead("sounds", name);
   if (hit) return hit;
 

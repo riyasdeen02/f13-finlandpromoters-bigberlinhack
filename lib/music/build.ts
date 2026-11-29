@@ -13,7 +13,7 @@ export async function buildInstrument(
   object: string,
   ready?: Design,
 ): Promise<{ instrument: Instrument; design: Design } | { problem: string }> {
-  if (ready?.voices.length) return { instrument: new Instrument(engine, svg, ready), design: ready };
+  if (ready?.voices.length) return { instrument: new Instrument(engine, svg, ready, object), design: ready };
   const counts = new Map<string, number>();
   for (const g of svg.querySelectorAll<SVGGElement>("g[data-part]")) {
     const name = g.dataset.part ?? "";
@@ -28,7 +28,7 @@ export async function buildInstrument(
     });
     if (!response.ok) throw new Error();
     const design: Design = await response.json();
-    return { instrument: new Instrument(engine, svg, design), design };
+    return { instrument: new Instrument(engine, svg, design, object), design };
   } catch {
     return { problem: "We could not work out how to play this." };
   }

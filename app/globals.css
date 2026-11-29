@@ -247,6 +247,13 @@ body::before {
 [data-hero] .stage g[data-tap] {
   cursor: pointer;
 }
+/* Hovered, it shows it can be struck: a softer wash than a key's, so the keys still stand out. */
+[data-hero] .stage g[data-tap]:hover path {
+  fill: var(--color-lavender) !important;
+  stroke: var(--color-carbon) !important;
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
 .stage g[data-key] path {
   /* Thin parts such as strings get a wider invisible area to hit. */
   pointer-events: all;

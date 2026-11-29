@@ -204,24 +204,38 @@ export async function materialsFor(object: string, design: Designed, parts: Part
   if (design.voices.some((v) => v.timbre)) return { taps: [], voices: design.voices };
   const names = parts.map((p) => p.name).slice(0, 70);
   if (names.length === 0) return { taps: [], voices: design.voices };
-  const guess = (name: string): Material => MATERIAL_WORDS.find(([words]) => words.test(name))?.[1] ?? "metal";
+  const guess = (name: string): Body => ({
+    material: MATERIAL_WORDS.find(([words]) => words.test(name))?.[1] ?? "metal",
+    shape: "panel",
+    cm: 15,
+    hollow: true,
+  });
 
-  const file = `${hashOf(["all", object, names])}.json`;
+  const file = `${hashOf(["body", object, names])}.json`;
   const kept = await cacheRead("material", file);
-  let made: Record<string, Material> | null = kept ? JSON.parse(kept.toString()) : null;
+  let made: Record<string, Body> | null = kept ? JSON.parse(kept.toString()) : null;
   if (!made) {
     const answer = process.env.GEMINI_API_KEY
-      ? await askJson<{ parts?: { part?: string; material?: string }[] }>(
+      ? await askJson<{ parts?: { part?: string; material?: string; shape?: string; cm?: number; hollow?: boolean }[] }>(
           `These are the drawn parts of "${object}": ${names.join(", ")}.
-For each part, say what the real thing is made of, as someone knocking on it would hear it. Choose one of: ${MATERIALS.join(", ")}.
-Think of the real object: a toaster's body is metal and its knob plastic; a kettle's window is glass; a chair's leg is wood; a car's tyre is rubber.
-Use the exact part names. Reply as JSON: {"parts": [{"part": string, "material": string}]}`,
+A sound designer needs to know what each part sounds like when someone knocks on it. That depends on what it is made of, its shape, how big it is, and whether it is hollow. Describe each part of the REAL object:
+- material: one of ${MATERIALS.join(", ")}.
+- shape: one of ${SHAPES.join(", ")}. A toaster's body is a box, its lever a rod, its knob a knob, its slot a slot; a kettle's lid is a dome; a fan's guard is a grille.
+- cm: its longest side on the real object, in centimetres, as a number.
+- hollow: true if it is thin-walled with air behind it (a casing, a tank, a drum, a tube), false if it is solid through (a knob, a foot, a block).
+Use the exact part names. Reply as JSON: {"parts": [{"part": string, "material": string, "shape": string, "cm": number, "hollow": boolean}]}`,
         )
       : null;
-    const said: Record<string, Material> = {};
+    const said: Record<string, Body> = {};
     for (const p of answer?.parts ?? []) {
       const material = MATERIALS.find((m) => m === p?.material);
-      if (p?.part && material) said[p.part] = material;
+      if (!p?.part || !material) continue;
+      said[p.part] = {
+        material,
+        shape: SHAPES.find((sh) => sh === p.shape) ?? "panel",
+        cm: Math.min(300, Math.max(0.5, Number(p.cm) || 15)),
+        hollow: p.hollow !== false,
+      };
     }
     made = Object.fromEntries(names.map((name) => [name, said[name] ?? guess(name)]));
     // Only a real answer is kept, as with the design itself.
@@ -229,15 +243,53 @@ Use the exact part names. Reply as JSON: {"parts": [{"part": string, "material":
   }
   const of = made;
   const played = new Set(design.voices.map((v) => v.part));
+  // The sound generator is told what each playing part physically is, as well as what it should
+  // sound like: a small solid plastic knob and a large hollow metal box make very different
+  // sounds from the same words ("a short click").
   const voices = design.voices.map((v) => {
-    if (!WORKING.test(v.sound)) return v;
-    const material = of[v.part] ?? guess(v.part);
-    const ring = v.kind === "pitched" && (material === "metal" || material === "glass" || material === "ceramic") ? " that rings briefly with one clear note" : "";
-    return {
-      ...v,
-      sound: `A wooden stick hitting the ${material} ${v.part} of ${object} once. One single short dry ${STRUCK[material]}${ring}. Close microphone, no reverb, no echo.`.slice(0, 220),
-      seconds: Math.min(v.seconds, 1),
-    };
+    const body = of[v.part] ?? guess(v.part);
+    const what = `It is the ${v.part} of ${object}: ${describe(body)}, about ${Math.round(body.cm)} cm.`;
+    if (WORKING.test(v.sound)) {
+      const ring = v.kind === "pitched" && RINGS.includes(body.material) ? " that rings briefly with one clear note" : "";
+      return {
+        ...v,
+        sound: `A wooden stick hitting it once. One single short dry ${STRUCK[body.material]}${ring}. ${what} Close microphone, no reverb, no echo.`,
+        seconds: Math.min(v.seconds, 1),
+      };
+    }
+    return { ...v, sound: `${v.sound.replace(/[.\s]+$/, "")}. ${what} One single short dry sound, close microphone, no reverb.` };
   });
-  return { taps: names.filter((name) => !played.has(name)).map((part) => ({ part, material: of[part] })), voices };
+  // The rest of the object knocks. Parts alike in material, shape, size and hollowness share one
+  // sound, and an object keeps to a handful of them: the commonest kinds each get their own, the
+  // odd ones out borrow the nearest of the same material.
+  const kinds = new Map<string, { body: Body; count: number }>();
+  const rest = names.filter((name) => !played.has(name));
+  for (const name of rest) {
+    const key = knock(of[name]);
+    kinds.set(key, { body: of[name], count: (kinds.get(key)?.count ?? 0) + 1 });
+  }
+  const kept2 = new Set([...kinds].sort((a, b) => b[1].count - a[1].count).slice(0, 6).map(([key]) => key));
+  const taps = rest.map((part) => {
+    const body = of[part];
+    let sound = knock(body);
+    if (!kept2.has(sound)) sound = [...kept2].find((key) => kinds.get(key)?.body.material === body.material) ?? sound;
+    return { part, material: body.material, sound };
+  });
+  return { taps, voices };
 }
+
+/** What a part physically is, as far as its sound goes. */
+interface Body {
+  material: Material;
+  shape: (typeof SHAPES)[number];
+  /** Longest side of the real part, in centimetres. */
+  cm: number;
+  hollow: boolean;
+}
+const SHAPES = ["panel", "box", "tube", "rod", "knob", "dome", "slot", "grille", "wire", "block", "sheet", "ball"] as const;
+const RINGS: Material[] = ["metal", "glass", "ceramic"];
+const sizeOf = (cm: number) => (cm < 4 ? "tiny" : cm < 12 ? "small" : cm < 35 ? "medium-sized" : "large");
+const describe = (body: Body) => `a ${sizeOf(body.cm)} ${body.hollow ? "hollow" : "solid"} ${body.material} ${body.shape}`;
+/** The sound of knocking on a part like this, for the sound generator. */
+const knock = (body: Body) =>
+  `One single knuckle knock on ${describe(body)}. Short dry ${STRUCK[body.material]}${body.hollow && body.cm >= 12 ? ", a little hollow" : ""}. Close microphone, no reverb, no echo.`;

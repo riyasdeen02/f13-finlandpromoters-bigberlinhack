@@ -57,6 +57,11 @@ export interface Tap {
   /** Exact part name from the drawing. */
   part: string;
   material: Material;
+  /**
+   * What knocking on this part sounds like, for the sound generator: its material, shape, size
+   * and whether it is hollow. Missing: the plain knock of its material.
+   */
+  sound?: string;
 }
 
 /**

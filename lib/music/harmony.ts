@@ -221,7 +221,10 @@ export function chordify(melody: Track, known?: Key | null): Track {
         while (pc(m) !== t) m--;
         return m;
       });
-    out.push({ ...n }, ...below.map((pitch) => ({ ...n, pitch, vel: (n.vel ?? 1) * 0.8 })));
+    // The added notes are new notes at their own pitch. A note played in by hand remembers the
+    // key that was struck (`spot`); copied onto the chord notes, that would send all three to
+    // the same key and the chord would sound as one note.
+    out.push({ ...n }, ...below.map((pitch) => ({ ...n, pitch, vel: (n.vel ?? 1) * 0.8, spot: undefined })));
   }
   return { kind: "melody", notes: out };
 }

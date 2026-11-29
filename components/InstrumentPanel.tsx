@@ -29,6 +29,25 @@ function Chip({
   );
 }
 
+/** One level slider: the whole instrument, or one of its parts. */
+function Level({ label, value, onChange }: { label: string; value: number; onChange: (value: number) => void }) {
+  return (
+    <label className="flex items-center gap-3 text-caption font-bold">
+      <span className="w-40 min-w-0 shrink-0 truncate first-letter:uppercase">{label}</span>
+      <input
+        type="range"
+        min={0}
+        max={1.5}
+        step={0.05}
+        value={value}
+        onChange={(event) => onChange(Number(event.target.value))}
+        className="h-6 min-w-0 flex-1 cursor-pointer"
+      />
+      <span className="w-10 shrink-0 text-right tabular-nums">{Math.round(value * 100)}%</span>
+    </label>
+  );
+}
+
 /** Where a voice recording is: listening, or being worked out. */
 export interface TakeState {
   phase: "idle" | "recording" | "working";
@@ -38,6 +57,8 @@ export interface TakeState {
   hearing: string;
   /** Which of the four bars is being recorded, from 1; 0 or absent while waiting for the first sound. */
   bar?: number;
+  /** Seconds left of the count-in before a voice take starts; 0 or absent once it has. */
+  countdown?: number;
   /** How the take is being made: by voice, or by playing the drawing (clicks and keys). */
   by?: "voice" | "hand";
 }
@@ -98,7 +119,9 @@ function Take({
       <span className="text-caption" aria-live="polite">
         {take.phase === "recording" ? (
           <span className="font-bold tabular-nums">
-            {take.bar
+            {take.countdown
+              ? `Get ready. Starts in ${take.countdown}.`
+              : take.bar
               ? `Recording bar ${take.bar} of ${LOOP_BARS}.${take.hearing ? ` Hearing ${take.hearing}.` : ""}`
               : take.by === "hand"
                 ? "Click the parts of the drawing or use the keys. It starts with your first hit."
@@ -135,6 +158,9 @@ export function InstrumentPanel({
   harmony,
   onHarmony,
   position,
+  volume,
+  parts,
+  onVolume,
 }: {
   name: string;
   role: Role;
@@ -157,6 +183,11 @@ export function InstrumentPanel({
   /** This melody instrument plays the harmony instead of the tune (only one instrument does). */
   harmony: boolean;
   onHarmony: () => void;
+  /** How loud the instrument is and each of its parts; missing means as made. */
+  volume?: { all: number; parts: Record<string, number> };
+  /** The names of its playing parts. */
+  parts: string[];
+  onVolume: (part: string | null, value: number) => void;
 }) {
   return (
     <section aria-label={`${name || "Instrument"} track`} className="mx-auto mb-[max(12px,env(safe-area-inset-bottom))] flex w-full max-w-3xl shrink-0 flex-col gap-3 rounded-[30px] border border-carbon bg-paper-white p-3 sm:p-5">
@@ -216,6 +247,17 @@ export function InstrumentPanel({
         </div>
         <TrackLane track={track} position={position} />
         {source === "harmony" && <p className="text-caption">Every note you sang now plays with matching notes, so it sounds fuller.</p>}
+        {/* Levels: the whole instrument, then each part that plays, so a loud cymbal can come down on its own. */}
+        <details className="group">
+          <summary className="flex min-h-9 w-fit cursor-pointer list-none items-center gap-1.5 text-caption font-bold underline decoration-1 underline-offset-4 hover:decoration-2 [&::-webkit-details-marker]:hidden">
+            Volume
+            <span aria-hidden="true" className="transition-transform group-open:rotate-90">›</span>
+          </summary>
+          <div className="mt-1 flex max-h-40 flex-col gap-1 overflow-y-auto pr-1">
+            <Level label="Whole instrument" value={volume?.all ?? 1} onChange={(value) => onVolume(null, value)} />
+            {parts.length > 1 && parts.map((part) => <Level key={part} label={part} value={volume?.parts[part] ?? 1} onChange={(value) => onVolume(part, value)} />)}
+          </div>
+        </details>
       </div>
     </section>
   );

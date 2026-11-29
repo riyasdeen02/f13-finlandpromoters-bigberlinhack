@@ -85,6 +85,9 @@ export default function Studio() {
   const [tracks, setTracks] = useState<BandTrack[]>([{ id: "track1", name: "Track 1", pick: null, bpm: 100, rhythmPreset: "" }]);
   const [activeTrackId, setActiveTrackId] = useState("track1");
   const [muted, setMuted] = useState<Record<string, boolean>>({});
+  // How loud each instrument is, and each of its playing parts: 1 is as made.
+  const [volumes, setVolumes] = useState<Record<string, { all: number; parts: Record<string, number> }>>({});
+  const volumesRef = useRef(volumes);
   // Takes recorded by voice, newest last, per band track, instrument and role. They replace
   // that instrument's part of the song; undoing one brings back what was there before.
   const [takes, setTakes] = useState<Record<string, Track[]>>({});
@@ -95,8 +98,8 @@ export default function Studio() {
   // click is on, so the voice is recorded against the rest of the band.
   const [recordingId, setRecordingId] = useState<string | null>(null);
   // What is being recorded. The microphone hears the speakers, so while a voice is recorded
-  // the band leaves out whatever would be mistaken for it: the tunes during a hum, the drums
-  // during a beatbox. Tapping a part in uses no microphone, and the whole band plays.
+  // the whole band is silent and only the click plays. Tapping a part in uses no microphone,
+  // and the band plays along.
   const [recordingKind, setRecordingKind] = useState<"hum" | "beatbox" | "tap">("hum");
   // Bumped to start the loop again from the top, as when a new take joins the band.
   const [round, setRound] = useState(0);
@@ -327,8 +330,7 @@ export default function Studio() {
       muted:
         !!muted[item.id] ||
         recordingId === item.id ||
-        (recordingId !== null && recordingKind === "hum" && role !== "rhythm") ||
-        (recordingId !== null && recordingKind === "beatbox" && role === "rhythm"),
+        (recordingId !== null && recordingKind !== "tap"),
       // The object's own sound, once it has loaded; the player's synth stands in until then.
       sound: (r: Role, pitch: number, when: number, vel: number, length: number, spot?: number) =>
         playables.current.get(item.id)?.playAt(r, pitch, when, vel, length, spot) ?? false,
@@ -365,6 +367,7 @@ export default function Studio() {
     const made = playables.current.get(id);
     if (!made) return;
     if (spot !== undefined) return made.showSpot(spot);
+    if (role === "rhythm") return made.showDrum(pitch);
     const key = made.keyFor(role, pitch);
     if (key) made.show(key);
   }, []);
@@ -381,6 +384,12 @@ export default function Studio() {
       if ("problem" in built || !el.isConnected) return;
       built.instrument.listen(el, undefined, () => heroIdRef.current === id);
       playables.current.set(id, built.instrument);
+      // Levels set before the drawing was ready (or before it was drawn again) still hold.
+      const level = volumesRef.current[id];
+      if (level) {
+        built.instrument.setLevel(level.all);
+        for (const [part, n] of Object.entries(level.parts)) built.instrument.setPartLevel(part, n);
+      }
       if (built.design.samples) {
         for (const v of built.design.voices) void built.instrument.loadSound(v.part);
         // And a knock for each material the rest of the object is made of.
@@ -403,6 +412,23 @@ export default function Studio() {
   useEffect(() => {
     togglePlayRef.current = togglePlay;
   });
+  // Levels go straight to the instruments: they apply to the very next note.
+  useEffect(() => {
+    volumesRef.current = volumes;
+    for (const [id, level] of Object.entries(volumes)) {
+      const made = playables.current.get(id);
+      if (!made) continue;
+      made.setLevel(level.all);
+      for (const [part, n] of Object.entries(level.parts)) made.setPartLevel(part, n);
+    }
+  }, [volumes]);
+  /** Set the level of the middle instrument (`part` null) or of one of its parts. */
+  const setVolume = (id: string, part: string | null, value: number) =>
+    setVolumes((all) => {
+      const now = all[id] ?? { all: 1, parts: {} };
+      return { ...all, [id]: part === null ? { ...now, all: value } : { ...now, parts: { ...now.parts, [part]: value } } };
+    });
+
   // Spotlight-style add bar, opened from the add spot in the collage or Cmd/Ctrl+K.
   const spotlight = useRef<HTMLDialogElement>(null);
   const trackPicker = useRef<HTMLDialogElement>(null);
@@ -423,14 +449,13 @@ export default function Studio() {
         togglePlayRef.current();
         return;
       }
-      const key = hero()?.byLetter.get(e.key.toLowerCase());
-      if (!key) return;
+      const letter = e.key.toLowerCase();
+      if (!hero()?.hasLetter(letter)) return;
       getEngine().wake();
-      hero()?.press(key);
+      hero()?.pressLetter(letter);
     };
     const up = (e: KeyboardEvent) => {
-      const key = hero()?.byLetter.get(e.key.toLowerCase());
-      if (key) hero()?.release(key);
+      hero()?.releaseLetter(e.key.toLowerCase());
     };
     const blur = () => hero()?.releaseAll();
     window.addEventListener("keydown", down);
@@ -444,12 +469,11 @@ export default function Studio() {
   }, [getEngine]);
 
   /**
-   * Record the voice for the instrument in the middle. Pressing stops the band and listens.
-   * At the first sound the band starts from the top with the click on (this instrument's old
-   * part silent), and the voice is recorded for exactly one loop of four bars. Then the band
-   * starts again at once with the new part in it. Humming becomes a melody or harmony part;
-   * beatboxing becomes drums, split into as many bands as the object has sounds.
-   * The take starts on beat one, which is where the first sound came.
+   * Record the voice for the instrument in the middle. Pressing silences the band and starts
+   * the click alone. After a count-in of at least four seconds the voice is recorded for
+   * exactly one loop of four bars, against the click. Then the band starts again at once with
+   * the new part in it. Humming becomes a melody or harmony part; beatboxing becomes drums,
+   * split into as many bands as the object has sounds.
    */
   const recordTake = async () => {
     if (stopTake.current) {
@@ -469,6 +493,7 @@ export default function Studio() {
     setTakeProblem("");
     const sound = getEngine();
     sound.wake();
+    // (The click starts once the microphone is ready, below.)
     if (!navigator.mediaDevices?.getUserMedia) {
       setTakeProblem("This page cannot use the microphone. Open it on localhost or an https address.");
       return;
@@ -500,9 +525,12 @@ export default function Studio() {
     source.connect(ear);
     const scratch = new Float32Array(ear.fftSize);
 
-    // One loop is all a track holds: the take is exactly that long, counted from the first sound.
-    const loop = (LOOP_BEATS * 60) / tempo;
-    let startedAt = 0;
+    // One loop is all a track holds: the take is exactly that long.
+    const beat = 60 / tempo;
+    const loop = LOOP_BEATS * beat;
+    // A count-in on the click before the take: whole bars, at least four seconds of them, so
+    // there is time to take a breath and feel the tempo. Then four bars are recorded.
+    const lead = 4 * Math.ceil(4 / (4 * beat));
     // Timed on the audio clock, in seconds.
     const began = sound.ctx.currentTime;
     let heardAt = 0;
@@ -518,6 +546,14 @@ export default function Studio() {
       if (recorder.state !== "inactive") recorder.stop();
       stream.getTracks().forEach((t) => t.stop());
     };
+    // Only the click plays while a voice is recorded: the whole band is silent (see `recordingKind`),
+    // so nothing but the singer reaches the microphone.
+    player.current ??= new Player(sound);
+    player.current.onNote = showNote;
+    setRecordingKind(role === "rhythm" ? "beatbox" : "hum");
+    setRecordingId(item.id);
+    setRound((n) => n + 1);
+    setPlaying(true);
     const watch = setInterval(() => {
       const now = sound.ctx.currentTime;
       ear.getFloatTimeDomainData(scratch);
@@ -528,30 +564,27 @@ export default function Studio() {
         room = Math.max(room, level);
         roomReadings++;
       }
+      // The click starts a moment after the button, once the page has caught up.
+      const zero = player.current?.playing ? player.current.beatOne : 0;
+      const at = zero ? now - zero : -1;
+      const taking = at >= lead * beat;
       const loud = level > Math.max(0.03, roomReadings ? room * 2.5 : 0);
       let hearing = "";
-      if (loud) {
+      if (loud && taking) {
         heardAt = now;
         const hz = role === "rhythm" ? null : detectPitch(scratch, sound.ctx.sampleRate, 80, 1000, 0.22);
         hearing = hz ? noteName(Math.round(ftom(hz))) : "sound";
-        if (!startedAt) {
-          // The first sound is beat one: bring the band in with the click.
-          startedAt = now;
-          player.current ??= new Player(sound);
-          player.current.onNote = showNote;
-          setRecordingKind(role === "rhythm" ? "beatbox" : "hum");
-          setRecordingId(item.id);
-          setPlaying(true);
-        }
       }
-      const bar = startedAt ? Math.min(LOOP_BARS, Math.floor(((now - startedAt) / loop) * LOOP_BARS) + 1) : 0;
-      setTake({ phase: "recording", seconds: Math.floor(now - began), hearing, bar });
-      // Done when the four bars are over, or when nothing at all was heard.
-      if ((startedAt && now - startedAt >= loop) || (!startedAt && now - began > 7)) finish();
+      const bar = taking ? Math.min(LOOP_BARS, Math.floor(((at - lead * beat) / loop) * LOOP_BARS) + 1) : 0;
+      const countdown = taking ? 0 : Math.max(1, Math.ceil(lead * beat - Math.max(0, at)));
+      setTake({ phase: "recording", seconds: Math.floor(now - began), hearing, bar, countdown });
+      // Done when the four bars are over (and a little more, for a last note that runs long).
+      if (zero && at >= lead * beat + loop + 0.2) finish();
+      else if (!zero && now - began > 5) finish(true);
     }, 80);
     stopTake.current = () => finish(false);
     recorder.start();
-    setTake({ phase: "recording", seconds: 0, hearing: "" });
+    setTake({ phase: "recording", seconds: 0, hearing: "", countdown: Math.ceil(lead * beat) });
 
     recorder.onstop = async () => {
       if (cancelled) {
@@ -564,11 +597,10 @@ export default function Studio() {
       try {
         const audio = await sound.ctx.decodeAudioData(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer());
         const samples = audio.getChannelData(0);
-        // The singer keeps time with the band, which came in just after their first sound. So
-        // beat one is where the band's was (heard a moment later, through the speakers), not
-        // where the first note happened to start.
+        // The singer keeps time with the click. Beat one of the take is where the count-in
+        // ended on the click's own clock, heard a moment later through the speakers.
         const band = player.current?.beatOne ?? 0;
-        const beatOne = startedAt && recordedFrom && band > recordedFrom ? band - recordedFrom + (sound.ctx.outputLatency || 0) : true;
+        const beatOne = recordedFrom && band ? band + lead * beat - recordedFrom + (sound.ctx.outputLatency || 0) : true;
         track =
           role === "rhythm"
             ? beatboxToTrack(samples, audio.sampleRate, tempo, bands, beatOne)
@@ -935,6 +967,9 @@ export default function Studio() {
                   takeProblem={takeProblem}
                   onRecord={recordTake}
                   onPlayIn={playIn}
+                  volume={volumes[heroItem.id]}
+                  parts={(heroItem.design?.voices ?? []).map((v) => v.part)}
+                  onVolume={(part, value) => setVolume(heroItem.id, part, value)}
                   onUndo={ownTake(heroItem.id, role) ? undoTake : undefined}
                   onClear={part.track.notes.length ? clearTrack : undefined}
                   position={position}
