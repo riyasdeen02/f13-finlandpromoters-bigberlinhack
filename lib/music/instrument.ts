@@ -24,14 +24,6 @@ export interface Key {
 export const MELODY_KEYS = "asdfghjkl;'";
 export const BEAT_KEYS = "zxcvbnm";
 const NS = "http://www.w3.org/2000/svg";
-/** Squiggle colours: the page's palette tokens, with fallbacks for pages that lack them. */
-const SQUIGGLE_COLOURS = [
-  "var(--color-ember, #fb4903)",
-  "var(--color-sunburst, #ffd731)",
-  "var(--color-mint-pop, #55db9c)",
-  "var(--color-electric-blue, #4da2ff)",
-  "var(--color-voltage-violet, #5c4ade)",
-];
 
 interface Running {
   voice: Voice;
@@ -214,60 +206,31 @@ export class Instrument {
   }
 
   /**
-   * Colourful wavy lines bursting out of a part as it sounds: each draws itself in, drifts
-   * outward and fades. Capped so busy patterns (16th hats) never flood the drawing.
+   * The whole object shudders when it sounds, as if it had been struck: a tiny decaying shake.
+   * It moves the drawing's frame (marked `data-vibrate` by the page), so a side instrument
+   * that shows its photo shakes too.
    */
-  private squiggle(key: Key) {
-    if (this.calm || this.overlay.querySelectorAll(".squiggle").length > 42) return;
-    const u = this.unit;
-    const count = 7;
-    // Start just outside the played part, so the lines burst into the space around the object.
-    let reach = u * 3;
-    try {
-      const box = key.el.getBBox();
-      reach = Math.max(reach, Math.min(Math.max(box.width, box.height) / 2, u * 22) * 0.85);
-    } catch {}
-    const turn = Math.random() * 360;
-    for (let i = 0; i < count; i++) {
-      const angle = turn + (360 / count) * i + (Math.random() - 0.5) * 24;
-      const length = u * (12 + Math.random() * 8);
-      const amp = u * (1 + Math.random() * 0.7);
-      const waves = 2 + Math.round(Math.random());
-      // A sine wave along +x, rotated into place around the part's centre.
-      let d = `M0 0`;
-      for (let s = 1; s <= 24; s++) {
-        const x = (length * s) / 24;
-        d += ` L${x.toFixed(1)} ${(amp * Math.sin((Math.PI * 2 * waves * s) / 24)).toFixed(1)}`;
-      }
-      const g = document.createElementNS(NS, "g");
-      g.setAttribute("class", "squiggle");
-      g.setAttribute("transform", `translate(${key.cx} ${key.cy}) rotate(${angle}) translate(${reach} 0)`);
-      const path = document.createElementNS(NS, "path");
-      path.setAttribute("d", d);
-      path.setAttribute("fill", "none");
-      path.setAttribute("stroke-linecap", "round");
-      path.setAttribute("stroke-linejoin", "round");
-      path.setAttribute("stroke-width", String(u * 1.5));
-      path.style.stroke = SQUIGGLE_COLOURS[(i + Math.floor(turn)) % SQUIGGLE_COLOURS.length];
-      g.append(path);
-      this.overlay.append(g);
-      const total = path.getTotalLength();
-      path.style.strokeDasharray = String(total);
-      path.animate(
-        [
-          { strokeDashoffset: total, opacity: 1, transform: "translateX(0)" },
-          { strokeDashoffset: 0, opacity: 1, offset: 0.35 },
-          { strokeDashoffset: -total * 0.3, opacity: 1, offset: 0.7 },
-          { strokeDashoffset: -total * 0.9, opacity: 0, transform: `translateX(${u * 8}px)` },
-        ],
-        { duration: 760 + Math.random() * 160, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-      ).onfinish = () => g.remove();
-    }
+  private vibrate(key: Key) {
+    const svg = key.el.ownerSVGElement;
+    const target = (svg?.closest("[data-vibrate]") as HTMLElement | null) ?? svg;
+    if (!target) return;
+    const a = 1.6 + Math.random() * 0.8;
+    target.animate(
+      [
+        { transform: "none" },
+        { transform: `translate(${a}px, ${-a * 0.4}px) rotate(0.7deg)`, offset: 0.15 },
+        { transform: `translate(${-a * 0.8}px, ${a * 0.3}px) rotate(-0.55deg)`, offset: 0.35 },
+        { transform: `translate(${a * 0.45}px, 0) rotate(0.3deg)`, offset: 0.58 },
+        { transform: `translate(${-a * 0.2}px, 0) rotate(-0.1deg)`, offset: 0.8 },
+        { transform: "none" },
+      ],
+      { duration: 260, easing: "ease-out" },
+    );
   }
 
   private mark(key: Key, text: string) {
     if (this.calm) return;
-    this.squiggle(key);
+    this.vibrate(key);
     const ring = document.createElementNS(NS, "circle");
     ring.setAttribute("class", "ring");
     ring.setAttribute("cx", String(key.cx));
@@ -442,7 +405,7 @@ export class Instrument {
   }
 
   /**
-   * Show a part being played without sounding it: light, squiggles, ring and label.
+   * Show a part being played without sounding it: light, shake, ring and label.
    * The band's playback uses this, since its own synth already makes the sound.
    */
   show(key: Key, label?: string, ms = 200) {

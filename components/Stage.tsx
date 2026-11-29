@@ -40,7 +40,7 @@ function Drawing({ svg, photo, isHero, onPlayable }: { svg: string; photo?: stri
     playable.current?.(el);
   }, []);
   return (
-    <div className="relative size-full">
+    <div data-vibrate className="relative size-full">
       <SvgView
         svg={svg}
         className={`stage absolute inset-0 p-[5%] mix-blend-multiply ${photo && !isHero ? "under-photo" : ""}`}

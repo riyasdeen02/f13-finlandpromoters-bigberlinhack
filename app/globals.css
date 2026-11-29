@@ -255,7 +255,7 @@ body::before {
 }
 /*
  * Side instruments rest on their photo, then reveal their playable drawing while hovered.
- * Only the drawing's own shapes hide under the photo: its effects layer (lit parts, squiggles,
+ * Only the drawing's own shapes hide under the photo: its effects layer (lit parts,
  * rings) stays visible, so playback shows on side instruments too.
  */
 .stage.under-photo svg > :not(.overlay) {
@@ -308,10 +308,6 @@ body::before {
 }
 .stage .photo {
   pointer-events: none;
-}
-/* Squiggles burst past the drawing's own frame. */
-.stage svg {
-  overflow: visible;
 }
 .stage .overlay {
   pointer-events: none;
