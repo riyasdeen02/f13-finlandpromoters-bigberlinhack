@@ -3,7 +3,7 @@
 const IDEAS: { name: string; wacky: boolean }[] = [
   { name: "a guitar", wacky: false },
   { name: "a drum kit", wacky: false },
-  { name: "a piano keyboard with one octave of keys", wacky: false },
+  { name: "a piano keyboard", wacky: false },
   { name: "a violin", wacky: false },
   { name: "a trumpet", wacky: false },
   { name: "a kalimba", wacky: false },
