@@ -231,21 +231,24 @@ body::before {
   transition: transform 140ms var(--ease-out-expo);
 }
 
-/* Drawn instruments: parts that can be played react to being struck (as on main). */
-.stage g[data-part],
-.stage g[data-key] {
-  cursor: pointer;
+/*
+ * Drawn instruments. Only playable parts (g[data-key]) are targets: they get the pointer, the
+ * wide invisible hit area and the hover. Every other part (a guitar's body, neck, soundhole)
+ * stays inert, so it never covers the strings or looks playable. Any part may still move.
+ */
+.stage g[data-part] {
   transform-box: fill-box;
   transform-origin: center;
 }
-.stage g[data-part] path,
+.stage g[data-key] {
+  cursor: pointer;
+}
 .stage g[data-key] path {
   /* Thin parts such as strings get a wider invisible area to hit. */
   pointer-events: all;
   stroke-width: 10;
 }
-/* A hovered part: a Sunburst sticker fill with a black hand-cut outline. */
-.stage g[data-part]:hover path,
+/* A hovered playable part: a Sunburst sticker fill with a black hand-cut outline. */
 .stage g[data-key]:hover path,
 .stage g[data-key].hovered path {
   fill: var(--color-sunburst) !important;
