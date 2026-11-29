@@ -4,7 +4,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { arrangement } from "./arrangements";
 import type { Design } from "@/lib/music/types";
 import { SvgView } from "./SvgView";
-import type { Edits } from "@/lib/music/edit";
 
 export interface Instrument {
   id: string;
@@ -20,8 +19,6 @@ export interface Instrument {
   problem?: string;
   /** Which parts play and how, chosen along with the drawing. */
   design?: Design;
-  /** Changes to the drawing for a wish that differs from the real object ("a piano with 3 keys"). */
-  edits?: Edits;
 }
 
 const STATUS_TEXT: Record<Instrument["status"], string> = {

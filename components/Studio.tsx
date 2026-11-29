@@ -7,7 +7,6 @@ import { ftom, noteName } from "@/lib/music/notes";
 import { detectPitch } from "@/lib/music/pitch";
 import { beatboxToTrack, humToTrack } from "@/lib/music/take";
 import { buildInstrument } from "@/lib/music/build";
-import { applyEdits } from "@/lib/music/edit";
 import type { Instrument as Playable } from "@/lib/music/instrument";
 import { Engine } from "@/lib/music/engine";
 import { Player } from "@/lib/music/player";
@@ -183,7 +182,7 @@ export default function Studio() {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error?.message ?? "");
-      update(id, { status: "ready", svg: body.svg, photo: body.photo, design: body.design, edits: body.edits });
+      update(id, { status: "ready", svg: body.svg, photo: body.photo, design: body.design });
     } catch (e) {
       update(id, { status: "failed", problem: e instanceof Error && e.message ? e.message : undefined });
     }
@@ -318,8 +317,6 @@ export default function Studio() {
       const name = item?.name || "the object in the photo";
       const sound = getEngine();
       el.addEventListener("pointerdown", () => sound.wake());
-      // Shape the drawing to the wish first ("3 keys"), then wire up what is left.
-      if (item?.edits) applyEdits(el, item.edits);
       const built = await buildInstrument(sound, el, name, item?.design);
       if ("problem" in built || !el.isConnected) return;
       built.instrument.listen(el, undefined, () => heroIdRef.current === id);

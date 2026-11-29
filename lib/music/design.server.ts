@@ -20,27 +20,13 @@ export function countParts(svg: string): PartCount[] {
 }
 
 /** Which parts of an object can be played, how they sound, move and are tuned. Cached. */
-export async function designFor(object: string, parts: PartCount[], melody?: string): Promise<Designed> {
-  const name = `${hashOf(["rated-strings", object, parts, melody ?? ""])}.json`;
+export async function designFor(object: string, parts: PartCount[]): Promise<Designed> {
+  const name = `${hashOf(["rated-strings", object, parts])}.json`;
   const hit = await cacheRead("design", name);
   if (hit) return JSON.parse(hit.toString());
-  const design = withMelody((await fromGemini(object, parts)) ?? fallback(object, parts), melody, parts);
+  const design = (await fromGemini(object, parts)) ?? fallback(object, parts);
   if (process.env.GEMINI_API_KEY) await cacheWrite("design", name, JSON.stringify(design));
   return design;
-}
-
-/**
- * Make `melody` the pitched part when the wish was about it ("a piano with 3 keys": the keys),
- * keeping Gemini's sound and motion for it when it chose the part, and every other part as a hit.
- */
-function withMelody(design: Designed, melody: string | undefined, parts: PartCount[]): Designed {
-  if (!melody || !parts.some((p) => p.name === melody)) return design;
-  const chosen = design.voices.find((v) => v.part === melody);
-  const rest = design.voices.filter((v) => v.part !== melody).map((v) => ({ ...v, kind: "hit" as const, tuning: undefined }));
-  const lead: Voice = chosen
-    ? { ...chosen, kind: "pitched" }
-    : { part: melody, kind: "pitched", sound: `a single clear note played on ${melody}`, seconds: 1 };
-  return { ...design, voices: [lead, ...rest].slice(0, 5) };
 }
 
 async function fromGemini(object: string, parts: PartCount[]) {
