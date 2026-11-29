@@ -1,9 +1,10 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { DrawError, draw } from "@/lib/espresso/client";
 import { BEATS, LOOP_BEATS, SONGS, type Pick, type Role, type Track, guessRole, resolvePick } from "@/lib/music/library";
 import { harmonise } from "@/lib/music/harmony";
+import { ftom, noteName } from "@/lib/music/notes";
+import { detectPitch } from "@/lib/music/pitch";
 import { beatboxToTrack, humToTrack } from "@/lib/music/take";
 import { buildInstrument } from "@/lib/music/build";
 import type { Instrument as Playable } from "@/lib/music/instrument";
@@ -60,6 +61,10 @@ interface BandTrack {
   pick: Pick | null;
   bpm: number;
   rhythmPreset: string;
+  /** A melody found by song search, played by the melody instruments (harmony is written from it). */
+  melody?: Track;
+  /** Where the notes came from. */
+  sources?: { title: string; url: string }[];
 }
 
 export default function Studio() {
@@ -80,7 +85,7 @@ export default function Studio() {
   // Takes recorded by voice, newest last, per band track, instrument and role. They replace
   // that instrument's part of the song; undoing one brings back what was there before.
   const [takes, setTakes] = useState<Record<string, Track[]>>({});
-  const [take, setTake] = useState<TakeState>({ phase: "idle", beat: 0 });
+  const [take, setTake] = useState<TakeState>({ phase: "idle", seconds: 0, hearing: "" });
   const [takeProblem, setTakeProblem] = useState("");
   const stopTake = useRef<(() => void) | null>(null);
   // The transport. Each part plays through its object's own sounds, with a synth as the fallback.
@@ -163,14 +168,23 @@ export default function Studio() {
     return id;
   };
 
-  /** Ask Espresso for the drawing (and its photo). With a picture, it draws that exact object. */
+  /**
+   * Ask for the instrument: the drawing, its photo, and which parts play. A name is drawn a few
+   * times and the most playable drawing kept; a picture is drawn once, as that exact object.
+   */
   const drawInto = async (id: string, thing: string, picture?: string) => {
     update(id, { status: "drawing", ...(thing ? { name: thing } : {}) });
     try {
-      const drawing = await draw({ request: thing, image: picture, photo: true });
-      update(id, { status: "ready", svg: drawing.svg, photo: drawing.photo?.dataUrl });
+      const response = await fetch("/api/instrument", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name: thing, image: picture }),
+      });
+      const body = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(body?.error?.message ?? "");
+      update(id, { status: "ready", svg: body.svg, photo: body.photo, design: body.design });
     } catch (e) {
-      update(id, { status: "failed", problem: e instanceof DrawError ? e.message : undefined });
+      update(id, { status: "failed", problem: e instanceof Error && e.message ? e.message : undefined });
     }
   };
 
@@ -244,11 +258,14 @@ export default function Studio() {
   const ownTake = (id: string, role: Role) => takes[takeKey(id, role)]?.at(-1);
   // A hummed melody gets a harmony written for it, so the harmony instruments have something to play.
   const hummed = items.map((item) => (roleOf(item) === "melody" ? ownTake(item.id, "melody") : undefined)).find(Boolean);
-  const harmony = useMemo(() => (hummed ? harmonise(hummed) : null), [hummed]);
+  // The tune the band is built around: a hummed one, or the one a song search found.
+  const tune = hummed ?? activeTrack?.melody;
+  const harmony = useMemo(() => (tune ? harmonise(tune) : null), [tune]);
   const partFor = (id: string, role: Role): { track: Track; source: "take" | "harmony" | "song" } => {
     const own = ownTake(id, role);
     if (own) return { track: own, source: "take" };
     if (role === "bass" && harmony) return { track: harmony, source: "harmony" };
+    if (role === "melody" && activeTrack?.melody) return { track: activeTrack.melody, source: "song" };
     return { track: resolvePick(pickForRole(role), role), source: "song" };
   };
   const parts = items.map((item) => {
@@ -296,10 +313,11 @@ export default function Studio() {
     async (id: string, el: SVGSVGElement) => {
       if (wired.current.has(el)) return;
       wired.current.add(el);
-      const name = itemsRef.current.find((i) => i.id === id)?.name || "the object in the photo";
+      const item = itemsRef.current.find((i) => i.id === id);
+      const name = item?.name || "the object in the photo";
       const sound = getEngine();
       el.addEventListener("pointerdown", () => sound.wake());
-      const built = await buildInstrument(sound, el, name);
+      const built = await buildInstrument(sound, el, name, item?.design);
       if ("problem" in built || !el.isConnected) return;
       built.instrument.listen(el, undefined, () => heroIdRef.current === id);
       playables.current.set(id, built.instrument);
@@ -341,9 +359,10 @@ export default function Studio() {
   }, [getEngine]);
 
   /**
-   * Record one loop by voice for the instrument in the middle: a bar of count-in, then four
-   * bars at the tempo. Humming becomes a melody or harmony part; beatboxing becomes drums,
-   * split into as many bands as the object has sounds.
+   * Record the voice for the instrument in the middle: press, hum or beatbox, and it stops
+   * when you go quiet (or press again) and plays straight back. Humming becomes a melody or
+   * harmony part; beatboxing becomes drums, split into as many bands as the object has sounds.
+   * The take starts on beat one wherever in the recording the first sound came.
    */
   const recordTake = async () => {
     if (stopTake.current) {
@@ -360,6 +379,10 @@ export default function Studio() {
     setTakeProblem("");
     const sound = getEngine();
     sound.wake();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setTakeProblem("This page cannot use the microphone. Open it on localhost or an https address.");
+      return;
+    }
     let stream: MediaStream;
     try {
       // Noise suppression would treat a steady hum as noise and remove it.
@@ -373,54 +396,73 @@ export default function Studio() {
     const recorder = new MediaRecorder(stream);
     const chunks: Blob[] = [];
     recorder.ondataavailable = (e) => chunks.push(e.data);
+    // A live ear, only to show that something is being heard and to notice when it stops.
+    const source = sound.ctx.createMediaStreamSource(stream);
+    const ear = sound.ctx.createAnalyser();
+    ear.fftSize = 2048;
+    source.connect(ear);
+    const scratch = new Float32Array(ear.fftSize);
 
-    const spb = 60 / tempo;
-    recorder.start();
-    const recordedFrom = sound.ctx.currentTime;
-    const countFrom = recordedFrom + 0.12;
-    for (let i = 0; i < 4; i++) sound.click(countFrom + i * spb, i === 0);
-    const loopFrom = countFrom + 4 * spb;
-    const loopTo = loopFrom + LOOP_BEATS * spb;
+    // One loop is all a track holds, so there is no point listening for longer.
+    const longest = Math.min(20, (LOOP_BEATS * 60) / tempo + 1.5);
+    // Timed on the audio clock, in seconds.
+    const began = sound.ctx.currentTime;
+    let heardAt = 0;
     let cancelled = false;
-
     const finish = (cancel = false) => {
       cancelled = cancel;
       clearInterval(watch);
       stopTake.current = null;
+      source.disconnect();
       if (recorder.state !== "inactive") recorder.stop();
       stream.getTracks().forEach((t) => t.stop());
     };
     const watch = setInterval(() => {
       const now = sound.ctx.currentTime;
-      if (now < loopFrom) setTake({ phase: "count", beat: Math.max(0, Math.floor((now - countFrom) / spb)) });
-      else if (now < loopTo + 0.25) setTake({ phase: "recording", beat: Math.min(LOOP_BEATS - 1, Math.floor((now - loopFrom) / spb)) });
-      else finish();
-    }, 40);
-    stopTake.current = () => finish(true);
-    setTake({ phase: "count", beat: 0 });
+      ear.getFloatTimeDomainData(scratch);
+      let sum = 0;
+      for (const v of scratch) sum += v * v;
+      const loud = Math.sqrt(sum / scratch.length) > 0.015;
+      let hearing = "";
+      if (loud) {
+        heardAt = now;
+        const hz = role === "rhythm" ? null : detectPitch(scratch, sound.ctx.sampleRate, 80, 1000, 0.22);
+        hearing = hz ? noteName(Math.round(ftom(hz))) : "sound";
+      }
+      setTake({ phase: "recording", seconds: Math.floor(now - began), hearing });
+      // Done when it has been quiet for a moment after something was heard, or time is up.
+      if ((heardAt && now - heardAt > 1.6) || now - began > longest || (!heardAt && now - began > 7)) finish();
+    }, 80);
+    stopTake.current = () => finish(false);
+    recorder.start();
+    setTake({ phase: "recording", seconds: 0, hearing: "" });
 
     recorder.onstop = async () => {
       if (cancelled) {
-        setTake({ phase: "idle", beat: 0 });
+        setTake({ phase: "idle", seconds: 0, hearing: "" });
         return;
       }
-      setTake({ phase: "working", beat: 0 });
+      setTake({ phase: "working", seconds: 0, hearing: "" });
       let track: Track | null = null;
       try {
         const audio = await sound.ctx.decodeAudioData(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer());
-        // Only the loop itself: the count-in before it is cut away.
-        const from = Math.max(0, Math.floor((loopFrom - recordedFrom) * audio.sampleRate));
-        const samples = audio.getChannelData(0).subarray(from, from + Math.ceil((LOOP_BEATS * spb + 0.3) * audio.sampleRate));
+        const samples = audio.getChannelData(0);
         track =
           role === "rhythm"
-            ? beatboxToTrack(samples, audio.sampleRate, tempo, bands)
-            : humToTrack(samples, audio.sampleRate, tempo, role);
+            ? beatboxToTrack(samples, audio.sampleRate, tempo, bands, true)
+            : humToTrack(samples, audio.sampleRate, tempo, role, true);
       } catch {
         track = null;
       }
-      setTake({ phase: "idle", beat: 0 });
+      setTake({ phase: "idle", seconds: 0, hearing: "" });
       if (!track) {
-        setTakeProblem(role === "rhythm" ? "No beat was heard. Beatbox louder, close to the microphone." : "No tune was heard. Hum \"la la la\" a little louder.");
+        setTakeProblem(
+          !heardAt
+            ? "Nothing was heard. Check the microphone, then try again."
+            : role === "rhythm"
+              ? "No beat was found. Beatbox louder, close to the microphone."
+              : "No tune was found. Sing \"la la la\", holding each note a little.",
+        );
         return;
       }
       const made = track;
@@ -446,6 +488,36 @@ export default function Studio() {
     setActiveTrackId(id);
     trackPicker.current?.close();
   };
+  /** Look a song up on the web and make a band track of it: its melody, a beat that suits it, its tempo. */
+  const [songQuery, setSongQuery] = useState("");
+  const [songState, setSongState] = useState<{ busy: boolean; problem: string }>({ busy: false, problem: "" });
+  const findSong = async () => {
+    const query = songQuery.trim();
+    if (!query || songState.busy) return;
+    setSongState({ busy: true, problem: "" });
+    try {
+      const response = await fetch("/api/song", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ query }),
+      });
+      const found = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(found?.error?.message ?? "");
+      const id = newId();
+      setTracks((all) => [
+        ...all,
+        { id, name: found.name, pick: null, bpm: found.bpm, rhythmPreset: found.beat ?? "", melody: found.melody, sources: found.sources },
+      ]);
+      setActiveTrackId(id);
+      setBpm(found.bpm);
+      setSongQuery("");
+      setSongState({ busy: false, problem: "" });
+      trackPicker.current?.close();
+    } catch (e) {
+      setSongState({ busy: false, problem: e instanceof Error && e.message ? e.message : "That song could not be found. Try the title and the artist." });
+    }
+  };
+
   const openAdd = () => {
     if (!full) {
       setSubstituteId(null);
@@ -572,6 +644,40 @@ export default function Studio() {
             canRestore={Object.fromEntries(Object.entries(previous).map(([id, stack]) => [id, stack.length > 0]))}
             onRestore={restorePrevious}
           />
+          {items.length > 1 && (
+            <div role="group" aria-label="Band" className="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 overflow-x-auto px-1 pt-2">
+              {order.map((id) => {
+                const item = items.find((i) => i.id === id);
+                if (!item) return null;
+                const off = !!muted[id];
+                return (
+                  <span key={id} className="flex shrink-0 items-center gap-0.5">
+                    <button
+                      type="button"
+                      aria-pressed={id === heroId}
+                      onClick={() => toHero(id)}
+                      className={`pill max-w-40 truncate ${off ? "opacity-50" : ""}`}
+                    >
+                      {item.name || "…"}
+                    </button>
+                    <button
+                      type="button"
+                      aria-pressed={off}
+                      aria-label={`${off ? "Unmute" : "Mute"} ${item.name}`}
+                      title={off ? "Unmute" : "Mute"}
+                      onClick={() => setMuted((all) => ({ ...all, [id]: !all[id] }))}
+                      className="pill size-9 shrink-0 !p-0 aria-pressed:bg-sunburst aria-pressed:text-carbon"
+                    >
+                      <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5 fill-none stroke-current" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+                        <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+                        {off ? <path d="M16 9.5l5 5M21 9.5l-5 5" /> : <path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />}
+                      </svg>
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
           <div className="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-1.5 overflow-x-auto px-1 py-2" role="tablist" aria-label="Band tracks">
             {tracks.map((track) => (
               <button
@@ -614,18 +720,31 @@ export default function Studio() {
       )}
 
       <dialog ref={trackPicker} aria-label="Find a song" className="spotlight fixed top-1/2 left-1/2 m-0 w-[min(36rem,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-[30px] border border-carbon bg-paper-white p-6 text-carbon">
-        <form className="flex flex-col gap-4" onSubmit={(event) => event.preventDefault()}>
+        <form
+          className="flex flex-col gap-4"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void findSong();
+          }}
+        >
           <h2 className="font-display text-heading-sm uppercase leading-[0.8]">What song do you want?</h2>
           <label htmlFor="song-search" className="sr-only">Search for a song</label>
           <input
             id="song-search"
             type="search"
             placeholder="Song title or artist"
+            value={songQuery}
+            onChange={(event) => setSongQuery(event.target.value)}
+            autoComplete="off"
             className="field w-full px-4 py-2.5 text-body-lg"
           />
-          <p className="text-caption">Song search is not connected yet.</p>
+          <p className="text-caption" aria-live="polite">
+            {songState.busy
+              ? "Looking up the notes. This takes a few seconds."
+              : songState.problem || "It finds the tune on the web and gives it to your band."}
+          </p>
           <div className="flex flex-wrap items-center gap-4">
-            <button type="submit" disabled className="pill">Search</button>
+            <button type="submit" disabled={songState.busy || !songQuery.trim()} className="pill hover:bg-sunburst">{songState.busy ? "Searching" : "Search"}</button>
             <button type="button" onClick={addBlankTrack} className="pill hover:bg-mint-pop">Blank track</button>
             <button type="button" onClick={() => trackPicker.current?.close()} className="min-h-6 px-1 text-caption font-bold underline decoration-1 underline-offset-4 hover:decoration-2">Cancel</button>
           </div>

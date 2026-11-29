@@ -17,6 +17,8 @@ export interface Voice {
   motion?: Motion;
   /** Which way it moves first. */
   direction?: Direction;
+  /** For a real instrument's pitched part: the MIDI notes its pieces really play, lowest first. */
+  tuning?: number[];
 }
 
 export const MOTIONS = ["lift", "press", "slide", "spin", "flip", "swing", "shake"] as const;

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { arrangement } from "./arrangements";
+import type { Design } from "@/lib/music/types";
 import { SvgView } from "./SvgView";
 
 export interface Instrument {
@@ -16,6 +17,8 @@ export interface Instrument {
   /** Espresso's photo that lies exactly over the drawing (data: URL). Kept hidden for now. */
   photo?: string;
   problem?: string;
+  /** Which parts play and how, chosen along with the drawing. */
+  design?: Design;
 }
 
 const STATUS_TEXT: Record<Instrument["status"], string> = {

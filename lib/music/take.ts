@@ -14,10 +14,16 @@ const LATENCY = 0.06;
 const snap = (beats: number) => Math.round(beats / GRID) * GRID;
 const middle = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 
-/** A hummed loop as a melody or harmony part. Null when no tune was heard. */
-export function humToTrack(samples: Float32Array, rate: number, bpm: number, role: Role): Track | null {
-  const heard = hearNotes(samples, rate);
-  if (heard.length === 0) return null;
+/**
+ * A hummed recording as a melody or harmony part. Null when no tune was heard.
+ * With `fromFirst`, the tune starts on beat one wherever in the recording it began: for a
+ * recording made freely, without a count-in.
+ */
+export function humToTrack(samples: Float32Array, rate: number, bpm: number, role: Role, fromFirst = false): Track | null {
+  const all = hearNotes(samples, rate);
+  if (all.length === 0) return null;
+  const lead = fromFirst ? all[0].start - LATENCY : 0;
+  const heard = all.map((n) => ({ ...n, start: n.start - lead, end: n.end - lead }));
   // Whatever octave it was sung in, the part sits where its role belongs.
   const shift = 12 * Math.round(((role === "bass" ? 45 : 66) - middle(heard.map((n) => n.midi))) / 12);
   const notes: TrackNote[] = [];
@@ -94,7 +100,7 @@ const KITS: DrumVoice[][] = [["kick"], ["kick", "hat"], ["kick", "snare", "hat"]
  * brightness into as many bands as the object has sounds: the darkest hits go to its low
  * part, the brightest to its high part. Null when no hits were heard.
  */
-export function beatboxToTrack(samples: Float32Array, rate: number, bpm: number, bands: number): Track | null {
+export function beatboxToTrack(samples: Float32Array, rate: number, bpm: number, bands: number, fromFirst = false): Track | null {
   // Loudness every 5 ms.
   const hop = Math.round(rate * 0.005);
   const win = hop * 2;
@@ -123,6 +129,10 @@ export function beatboxToTrack(samples: Float32Array, rate: number, bpm: number,
     lastHit = f;
   }
   if (hits.length === 0) return null;
+  if (fromFirst) {
+    const lead = hits[0].time - LATENCY;
+    for (const h of hits) h.time -= lead;
+  }
 
   // Sort the hits into bands of brightness (k-means in one dimension).
   const values = hits.map((h) => h.bright).sort((a, b) => a - b);

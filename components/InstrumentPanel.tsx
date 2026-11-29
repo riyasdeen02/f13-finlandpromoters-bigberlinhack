@@ -1,12 +1,12 @@
 "use client";
 
-import { BEATS, LOOP_BARS, ROLES, type Role, type Track } from "@/lib/music/library";
+import { BEATS, ROLES, type Role, type Track } from "@/lib/music/library";
 import { TrackLane } from "./TrackLane";
 
 const PROMPT: Record<Role, string> = {
-  rhythm: "Beatbox the beat over one loop.",
-  melody: "Hum the tune over one loop.",
-  bass: "Hum the harmony over one loop.",
+  rhythm: "Press, beatbox, and it plays back.",
+  melody: "Press, hum the tune, and it plays back.",
+  bass: "Press, hum the harmony, and it plays back.",
 };
 
 /** Each role, when picked, wears its own sticker colour. */
@@ -35,16 +35,18 @@ function Chip({
   );
 }
 
-/** Where a voice recording is: counting in, recording the loop, or being worked out. */
+/** Where a voice recording is: listening, or being worked out. */
 export interface TakeState {
-  phase: "idle" | "count" | "recording" | "working";
-  /** Count-in beat (0 to 3), or the beat of the loop being recorded. */
-  beat: number;
+  phase: "idle" | "recording" | "working";
+  /** Seconds recorded so far. */
+  seconds: number;
+  /** What is being picked up right now: a note name while humming, or "sound" while beatboxing. */
+  hearing: string;
 }
 
 /**
- * Record a take by voice to replace this instrument's part: a bar of count-in, then one loop.
- * Humming gives a melody or harmony; beatboxing gives drums.
+ * Record a take by voice to replace this instrument's part. Press, hum or beatbox, and it
+ * stops by itself when you go quiet (or press again), then plays straight back.
  */
 function Take({
   role,
@@ -60,7 +62,6 @@ function Take({
   onUndo?: () => void;
 }) {
   const busy = take.phase !== "idle";
-  const bar = Math.floor(take.beat / 4) + 1;
   return (
     <div className="flex flex-wrap items-center gap-3">
       <button
@@ -71,7 +72,7 @@ function Take({
         className="pill"
       >
         <span aria-hidden="true" className={`size-2.5 rounded-full bg-ember ${busy ? "animate-pulse" : ""}`} />
-        {take.phase === "working" ? "Working" : busy ? "Stop" : "Record"}
+        {take.phase === "working" ? "Working" : busy ? "Stop" : role === "rhythm" ? "Beatbox" : "Hum"}
       </button>
       {onUndo && !busy && (
         <button type="button" onClick={onUndo} className="min-h-6 px-1 text-caption font-bold underline decoration-1 underline-offset-4 hover:decoration-2">
@@ -79,10 +80,10 @@ function Take({
         </button>
       )}
       <span className="text-caption" aria-live="polite">
-        {take.phase === "count" ? (
-          <span className="font-bold tabular-nums">Get ready: {4 - take.beat}</span>
-        ) : take.phase === "recording" ? (
-          <span className="font-bold tabular-nums">Go. Bar {bar} of {LOOP_BARS}, beat {(take.beat % 4) + 1}</span>
+        {take.phase === "recording" ? (
+          <span className="font-bold tabular-nums">
+            Listening, {take.seconds}s. {take.hearing ? `Hearing ${take.hearing}.` : "Nothing heard yet."}
+          </span>
         ) : take.phase === "working" ? (
           "Writing down what it heard."
         ) : (
@@ -113,7 +114,7 @@ export function InstrumentPanel({
   name: string;
   role: Role;
   track: Track;
-  /** Where the part shown comes from: this instrument's own take, a harmony written for the hummed melody, or the song. */
+  /** Where the part shown comes from: this instrument's own take, a harmony written for the melody, or the song. */
   source: "take" | "harmony" | "song";
   take: TakeState;
   takeProblem: string;
@@ -158,7 +159,7 @@ export function InstrumentPanel({
           )}
         </div>
         <TrackLane track={track} />
-        {source === "harmony" && <p className="text-caption">Written to fit the hummed melody. Record your own to replace it.</p>}
+        {source === "harmony" && <p className="text-caption">Written to fit the melody. Hum your own to replace it.</p>}
       </div>
     </section>
   );

@@ -96,6 +96,18 @@ function joinPieces(els: SVGGElement[], gap: number): Piece[] {
   return [...out.values()];
 }
 
+/**
+ * A real instrument's own notes, spread over however many pieces were drawn. A guitar drawn
+ * with six strings gets its six open notes; drawn with more or fewer, the nearest ones.
+ */
+function tuned(tuning: number[] | undefined, count: number): number[] | null {
+  if (!tuning?.length || count === 0) return null;
+  if (tuning.length === count) return tuning;
+  return Array.from({ length: count }, (_, i) =>
+    tuning[count === 1 ? 0 : Math.round((i * (tuning.length - 1)) / (count - 1))],
+  );
+}
+
 const median = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)] ?? 0;
 
 /** A drawing wired up as an instrument. */
@@ -356,14 +368,21 @@ export class Instrument {
     const xs = boxes.map((b) => b.box.x + b.box.width / 2);
     const ys = boxes.map((b) => b.box.y + b.box.height / 2);
     const wide = Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys);
+    // Strings of one length but different weight, as on a guitar: the thick ones are the low ones.
+    const girth = (b: DOMRect) => Math.min(b.width, b.height);
+    const girths = boxes.map((b) => girth(b.box));
+    const thickest = Math.max(...girths);
+    const weighted = !varied && thickest > 0 && (thickest - Math.min(...girths)) / thickest > 0.3;
     const sorted = [...boxes].sort((a, b) =>
       varied
         ? length(b.box) - length(a.box)
-        : wide
-          ? a.box.x + a.box.width / 2 - (b.box.x + b.box.width / 2)
-          : b.box.y + b.box.height / 2 - (a.box.y + a.box.height / 2),
+        : weighted
+          ? girth(b.box) - girth(a.box)
+          : wide
+            ? a.box.x + a.box.width / 2 - (b.box.x + b.box.width / 2)
+            : b.box.y + b.box.height / 2 - (a.box.y + a.box.height / 2),
     );
-    const notes = scaleNotes(sorted.length);
+    const notes = tuned(voice.tuning, sorted.length) ?? scaleNotes(sorted.length);
     return sorted.map(({ el, els, box }, i) => ({
       el,
       els,

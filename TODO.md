@@ -8,6 +8,13 @@
 - **5. Harmony.** `lib/music/harmony.ts` finds the key of a melody and writes a root-and-fifth line that changes every two beats. Harmony instruments get it automatically once a melody has been hummed, until they record their own.
 - **6. Moving parts.** `/api/design` also returns a motion (lift, press, slide, spin, flip, swing, shake) and a direction per playable part, and `Instrument.move` animates the part and its lit copy that way on every hit.
 
+**Second round, same branch:**
+
+- **4. Song search.** `/api/song` searches the web with Tavily (`TAVILY_API_KEY`), has Gemini read the melody out of the pages, and returns a 16-beat melody, a tempo and one of the library beats. "+ Track" adds it as a band track: melody instruments play the tune, harmony instruments get a line written from it, rhythm instruments get the beat. Each song is looked up once and cached in `.cache/songs/`. Look up every demo song beforehand.
+- **Hum and beatbox, simpler.** No count-in. Press Hum (or Beatbox), make the sound, and it stops when you go quiet and plays straight back, starting on beat one. A live "Hearing E" line shows the microphone is working.
+- **Mute for every band member.** A band strip above the tracks lists each instrument with its own mute button, so the side instruments can be muted without bringing them to the middle.
+- **Better instruments.** `/api/instrument` replaces the separate draw and design calls. Espresso's shapes are the same on every request but its part names are not, and the names decide how playable the result is, so a new object is requested five times (one with the photo, four without) and Gemini's best-rated naming is kept. Real instruments get their real tuning. Twelve known-good instruments are saved in `data/instruments/` and load instantly: a guitar (six strings added, tuned E A D G B E), a harp (22 strings), a piano, a xylophone, a drum kit, a kalimba, a pan flute, wind chimes, bottles, a coffee machine, a rubber duck, a toaster.
+
 The original notes follow.
 
 Open work on the studio (`studio-collage` branch). Each item says what is missing and where the existing code to start from lives.

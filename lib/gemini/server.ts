@@ -10,10 +10,11 @@ export async function askJson<T>(
   prompt: string,
   /** A sound or picture for Gemini to take in, as base64. */
   media?: { mime: string; data: string },
+  /** A stronger model for harder questions. Defaults to the fast one. */
+  model = process.env.GEMINI_MODEL || "gemini-flash-lite-latest",
 ): Promise<T | null> {
   const key = process.env.GEMINI_API_KEY;
   if (!key) return null;
-  const model = process.env.GEMINI_MODEL || "gemini-flash-lite-latest";
   try {
     const response = await fetch(`${BASE}/${model}:generateContent`, {
       method: "POST",
@@ -24,7 +25,7 @@ export async function askJson<T>(
         ],
         generationConfig: { responseMimeType: "application/json", temperature: 0.8 },
       }),
-      signal: AbortSignal.timeout(30_000),
+      signal: AbortSignal.timeout(40_000),
       cache: "no-store",
     });
     if (!response.ok) return null;

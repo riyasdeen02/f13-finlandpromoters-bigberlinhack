@@ -3,12 +3,17 @@ import type { Engine } from "./engine";
 import { Instrument } from "./instrument";
 import type { Design } from "./types";
 
-/** Ask which parts of a drawing are playable and wire it up as an instrument. */
+/**
+ * Wire a drawing up as an instrument. With a design already chosen (as `/api/instrument`
+ * returns), that is used; otherwise the server is asked which parts are playable.
+ */
 export async function buildInstrument(
   engine: Engine,
   svg: SVGSVGElement,
   object: string,
+  ready?: Design,
 ): Promise<{ instrument: Instrument; design: Design } | { problem: string }> {
+  if (ready?.voices.length) return { instrument: new Instrument(engine, svg, ready), design: ready };
   const counts = new Map<string, number>();
   for (const g of svg.querySelectorAll<SVGGElement>("g[data-part]")) {
     const name = g.dataset.part ?? "";
