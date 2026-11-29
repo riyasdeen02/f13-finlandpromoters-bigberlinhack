@@ -69,7 +69,12 @@ export async function makeInstrument(name: string, image?: string): Promise<Made
     const pinned = await readFile(path.join(PINS, `${slug(name)}.json`), "utf8").catch(() => null);
     if (pinned) {
       const made = JSON.parse(pinned) as { svg: string; design: Designed };
-      const photo = (await cacheRead("instrument-photo", `${slug(name)}.txt`))?.toString();
+      let photo = (await cacheRead("instrument-photo", `${slug(name)}.txt`))?.toString();
+      // Side instruments show only their photo, so a pinned one needs one: ask Espresso once.
+      if (!photo) {
+        photo = (await draw({ request: name, photo: true }).catch(() => null))?.photo?.dataUrl;
+        if (photo) await cacheWrite("instrument-photo", `${slug(name)}.txt`, photo);
+      }
       return { svg: made.svg, photo, design: { ...made.design, samples } };
     }
   }

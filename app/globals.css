@@ -256,20 +256,9 @@ body::before {
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
-/*
- * Side instruments rest on their photo, then reveal their playable drawing while hovered.
- * Only the drawing's own shapes hide under the photo: its effects layer (lit parts,
- * rings) stays visible, so playback shows on side instruments too.
- */
-.stage.under-photo svg > :not(.overlay) {
+/* Side instruments show only their photo: the drawing (and its highlights) belongs to the middle. */
+.stage.under-photo {
   opacity: 0;
-  transition: opacity 200ms var(--ease-out-expo);
-}
-.instrument:not([data-hero]):hover .stage.under-photo svg > :not(.overlay) {
-  opacity: 1;
-}
-.instrument:not([data-hero]):hover .photo-reference {
-  opacity: 0 !important;
 }
 /*
  * The hover must read at a glance: the piece lifts and tilts like a sticker being picked up, and
