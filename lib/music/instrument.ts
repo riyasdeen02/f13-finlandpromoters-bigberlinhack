@@ -159,6 +159,7 @@ export class Instrument {
     }
 
     this.adopt(svg);
+    this.labelNotes();
 
     // Home row plays the melody (spread evenly if there are more pieces than letters), bottom row the beats.
     const span = Math.min(MELODY_KEYS.length, this.melody.length);
@@ -188,6 +189,56 @@ export class Instrument {
       key.el.dataset.letter = letter;
     }
     svg.append(this.overlay);
+  }
+
+  /**
+   * Write each melody piece's note name on it (C, D, E… or E A D G B E on a guitar), from the
+   * tuning Gemini gave for real instruments. Sized to the spacing between pieces, and staggered
+   * when they sit close together (strings), so neighbours never collide. The page decides when
+   * they show (the instrument in the middle only).
+   */
+  private labelNotes() {
+    if (this.melody.length < 2) return;
+    const u = this.unit;
+    const tall = this.melody.filter((k) => k.box.h >= k.box.w).length >= this.melody.length / 2;
+    const along = [...this.melody].sort((a, b) => (tall ? a.cx - b.cx : a.cy - b.cy));
+    const gaps = along.slice(1).map((k, i) => Math.abs(tall ? k.cx - along[i].cx : k.cy - along[i].cy));
+    const gap = gaps.length ? [...gaps].sort((a, b) => a - b)[Math.floor(gaps.length / 2)] : u * 4;
+    // Readable even when the instrument is drawn small: never below about 3% of the drawing.
+    const size = Math.min(u * 4, Math.max(u * 3, gap * 0.8));
+    // Pieces packed tighter than a label (guitar strings) get their names in a row just past their
+    // far end, spread apart and centred on them; roomier pieces (keys, bars) carry their own name.
+    const dense = gap < size * 1.15;
+    const spread = Math.max(gap, size * 1.2);
+    const mid = (along.length - 1) / 2;
+    const centre =
+      along.reduce((sum, k) => sum + (tall ? k.cx : k.cy), 0) / along.length;
+    const end = tall
+      ? Math.max(...along.map((k) => k.box.y + k.box.h)) + size * 0.9
+      : Math.max(...along.map((k) => k.box.x + k.box.w)) + size * 0.9;
+    const group = document.createElementNS(NS, "g");
+    group.setAttribute("class", "note-names");
+    along.forEach((key, i) => {
+      const text = document.createElementNS(NS, "text");
+      text.setAttribute("class", "note-name");
+      text.setAttribute("font-size", String(size));
+      text.setAttribute("dy", "0.36em");
+      let x: number;
+      let y: number;
+      if (dense) {
+        x = tall ? centre + (i - mid) * spread : end;
+        y = tall ? end : centre + (i - mid) * spread;
+      } else {
+        // Near the free end of a key, clear of black keys; the middle of a bar.
+        x = tall ? key.cx : key.box.x + key.box.w * 0.5;
+        y = tall ? key.box.y + key.box.h * 0.84 : key.cy;
+      }
+      text.setAttribute("x", String(x));
+      text.setAttribute("y", String(y));
+      text.textContent = noteName(key.midi);
+      group.append(text);
+    });
+    this.overlay.prepend(group);
   }
 
   /**
@@ -303,7 +354,8 @@ export class Instrument {
       frames = [{ transform: "none" }, { transform: `translate(${px}px, ${dx ? 0 : py}px) scale(0.96)`, offset: 0.22 }, { transform: "none" }];
       duration = 260;
     } else if (motion === "slide") {
-      const d = reach(0.32, 1.4, 8);
+      // Along a drawn track (a toaster lever in its slot): travel to the track's far end.
+      const d = this.travel(key, voice?.along, dx, dy) ?? reach(0.32, 1.4, 8);
       frames = [
         { transform: "none" },
         { transform: `translate(${dx * d}px, ${dy * d}px)`, offset: 0.35 },
@@ -359,6 +411,26 @@ export class Instrument {
     }
   }
 
+  /**
+   * How far a part can slide along the drawn part it runs in, in the direction it moves:
+   * from where it sits to the end of the track. Null when there is no such track to measure.
+   */
+  private travel(key: Key, along: string | undefined, dx: number, dy: number): number | null {
+    const svg = key.el.ownerSVGElement;
+    if (!along || !svg || (!dx && !dy)) return null;
+    const guides = [...svg.querySelectorAll<SVGGElement>("g[data-part]")].filter((g) => g.dataset.part === along);
+    if (!guides.length) return null;
+    const boxes = guides.map((g) => g.getBBox());
+    const x0 = Math.min(...boxes.map((b) => b.x));
+    const y0 = Math.min(...boxes.map((b) => b.y));
+    const x1 = Math.max(...boxes.map((b) => b.x + b.width));
+    const y1 = Math.max(...boxes.map((b) => b.y + b.height));
+    const { x, y, w, h } = key.box;
+    const room = dy > 0 ? y1 - (y + h) : dy < 0 ? y - y0 : dx > 0 ? x1 - (x + w) : x - x0;
+    // Too little room means the track was mis-measured (or the part already sits at the end).
+    return room > this.unit * 0.6 ? room : null;
+  }
+
   /** Long or large parts sound low, like real strings, bars and pipes. Equal parts go left to right. */
   private pitchedKeys(voice: Voice, boxes: Piece[]): Key[] {
     const length = (b: DOMRect) => Math.max(b.width, b.height);
@@ -368,11 +440,14 @@ export class Instrument {
     const xs = boxes.map((b) => b.box.x + b.box.width / 2);
     const ys = boxes.map((b) => b.box.y + b.box.height / 2);
     const wide = Math.max(...xs) - Math.min(...xs) >= Math.max(...ys) - Math.min(...ys);
-    // Strings of one length but different weight, as on a guitar: the thick ones are the low ones.
+    // Strings of one length but different weight: the thick ones are the low ones. Only a guess for
+    // made-up instruments; a real one (Gemini gave its tuning) follows its layout instead, since a
+    // drawing's string widths are too noisy (a guitar facing you runs low E to high E, left to right).
     const girth = (b: DOMRect) => Math.min(b.width, b.height);
     const girths = boxes.map((b) => girth(b.box));
     const thickest = Math.max(...girths);
-    const weighted = !varied && thickest > 0 && (thickest - Math.min(...girths)) / thickest > 0.3;
+    const weighted =
+      !varied && !voice.tuning?.length && thickest > 0 && (thickest - Math.min(...girths)) / thickest > 0.3;
     const sorted = [...boxes].sort((a, b) =>
       varied
         ? length(b.box) - length(a.box)

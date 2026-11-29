@@ -2,6 +2,7 @@ import "server-only";
 import { askJson } from "@/lib/gemini/server";
 import { DIRECTIONS, MOTIONS, type PartCount, type Voice } from "@/lib/music/types";
 import { cacheRead, cacheWrite, hashOf } from "@/lib/server-cache";
+import { motionPrompt, withMotions } from "./motion";
 
 export interface Designed {
   tagline: string;
@@ -21,10 +22,16 @@ export function countParts(svg: string): PartCount[] {
 
 /** Which parts of an object can be played, how they sound, move and are tuned. Cached. */
 export async function designFor(object: string, parts: PartCount[]): Promise<Designed> {
-  const name = `${hashOf(["rated-strings", object, parts])}.json`;
+  const name = `${hashOf(["rated-strings-motion", object, parts])}.json`;
   const hit = await cacheRead("design", name);
   if (hit) return JSON.parse(hit.toString());
-  const design = (await fromGemini(object, parts)) ?? fallback(object, parts);
+  const chosen = (await fromGemini(object, parts)) ?? fallback(object, parts);
+  // A second, focused look decides how each playing part moves, seeing every drawn part
+  // (the track a lever runs in, the hinge of a lid), rather than guessing from its name alone.
+  const moved = process.env.GEMINI_API_KEY
+    ? await askJson<Parameters<typeof withMotions>[2]>(motionPrompt(object, parts, chosen.voices))
+    : null;
+  const design = { ...chosen, voices: withMotions(chosen.voices, parts, moved) };
   if (process.env.GEMINI_API_KEY) await cacheWrite("design", name, JSON.stringify(design));
   return design;
 }

@@ -17,6 +17,8 @@ export interface Voice {
   motion?: Motion;
   /** Which way it moves first. */
   direction?: Direction;
+  /** For a slide: the drawn part it travels along (a toaster lever's track), so it moves the real distance. */
+  along?: string;
   /** For a real instrument's pitched part: the MIDI notes its pieces really play, lowest first. */
   tuning?: number[];
 }

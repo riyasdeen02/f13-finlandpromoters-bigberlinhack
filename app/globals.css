@@ -317,6 +317,23 @@ body::before {
   text-anchor: middle;
 }
 /* Key letters: only on the instrument in the middle, and only where there is a real keyboard. */
+/* Note names on the melody pieces: only on the instrument in the middle, under any lit copy. */
+.stage .note-name {
+  display: none;
+  fill: var(--color-carbon);
+  font-family: var(--font-sans);
+  font-weight: 700;
+  text-anchor: middle;
+  paint-order: stroke;
+  stroke: var(--color-paper-white);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+  vector-effect: non-scaling-stroke;
+  pointer-events: none;
+}
+[data-hero] .stage .note-name {
+  display: inline;
+}
 .stage .badge {
   display: none;
 }
