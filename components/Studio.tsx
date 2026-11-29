@@ -647,40 +647,6 @@ export default function Studio() {
             canRestore={Object.fromEntries(Object.entries(previous).map(([id, stack]) => [id, stack.length > 0]))}
             onRestore={restorePrevious}
           />
-          {items.length > 1 && (
-            <div role="group" aria-label="Band" className="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 overflow-x-auto px-1 pt-2">
-              {order.map((id) => {
-                const item = items.find((i) => i.id === id);
-                if (!item) return null;
-                const off = !!muted[id];
-                return (
-                  <span key={id} className="flex shrink-0 items-center gap-0.5">
-                    <button
-                      type="button"
-                      aria-pressed={id === heroId}
-                      onClick={() => toHero(id)}
-                      className={`pill max-w-40 truncate ${off ? "opacity-50" : ""}`}
-                    >
-                      {item.name || "…"}
-                    </button>
-                    <button
-                      type="button"
-                      aria-pressed={off}
-                      aria-label={`${off ? "Unmute" : "Mute"} ${item.name}`}
-                      title={off ? "Unmute" : "Mute"}
-                      onClick={() => setMuted((all) => ({ ...all, [id]: !all[id] }))}
-                      className="pill size-9 shrink-0 !p-0 aria-pressed:bg-sunburst aria-pressed:text-carbon"
-                    >
-                      <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5 fill-none stroke-current" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
-                        {off ? <path d="M16 9.5l5 5M21 9.5l-5 5" /> : <path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />}
-                      </svg>
-                    </button>
-                  </span>
-                );
-              })}
-            </div>
-          )}
           <div className="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-1.5 overflow-x-auto px-1 py-2" role="tablist" aria-label="Band tracks">
             {tracks.map((track) => (
               <button
