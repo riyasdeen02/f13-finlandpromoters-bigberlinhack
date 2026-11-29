@@ -43,7 +43,7 @@ function Drawing({ svg, photo, isHero, onPlayable }: { svg: string; photo?: stri
     <div className="relative size-full">
       <SvgView
         svg={svg}
-        className={`stage absolute inset-0 p-[5%] mix-blend-multiply transition-opacity ${photo && !isHero ? "opacity-0" : ""}`}
+        className={`stage absolute inset-0 p-[5%] mix-blend-multiply ${photo && !isHero ? "under-photo" : ""}`}
         onReady={onReady}
       />
       {photo && (
@@ -87,6 +87,10 @@ export function Stage({
   onAdd,
   onDrawing,
   muted,
+  onMute,
+  onSubstitute,
+  canRestore,
+  onRestore,
 }: {
   /** In the order they were added. DOM order stays stable so moves animate. */
   items: Instrument[];
@@ -98,6 +102,12 @@ export function Stage({
   /** A drawing is in the page as live SVG: make its parts playable. */
   onDrawing?: (id: string, el: SVGSVGElement) => void;
   muted?: Record<string, boolean>;
+  onMute?: (id: string) => void;
+  /** Swap the hero for another object, keeping its place and track. */
+  onSubstitute?: (id: string) => void;
+  /** Which instruments replaced an earlier one and can switch back. */
+  canRestore?: Record<string, boolean>;
+  onRestore?: (id: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
@@ -154,6 +164,49 @@ export function Stage({
             </div>
           );
         })}
+      {box && order[0] && onMute && onSubstitute && (() => {
+        // The hero's own controls sit inside its top-right corner, so they can never cover a
+        // neighbour in the collage.
+        const heroId = order[0];
+        const hero = slots[0];
+        if (!hero) return null;
+        const isMuted = !!muted?.[heroId];
+        return (
+          <div
+            role="group"
+            aria-label="Instrument controls"
+            className="absolute z-30 flex gap-1.5"
+            style={{ right: box.w - (hero.x + hero.side / 2) + 10, top: hero.y - hero.side / 2 + 10 }}
+          >
+            <button
+              type="button"
+              aria-pressed={isMuted}
+              aria-label={isMuted ? "Unmute" : "Mute"}
+              title={isMuted ? "Unmute" : "Mute"}
+              onClick={() => onMute(heroId)}
+              className="pill size-9 !p-0 aria-pressed:bg-sunburst aria-pressed:text-carbon"
+            >
+              <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5 fill-none stroke-current" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 9.5h3.5L12 5.5v13l-4.5-4H4z" />
+                {isMuted ? <path d="M16 9.5l5 5M21 9.5l-5 5" /> : <path d="M15.5 9a4.5 4.5 0 0 1 0 6M18 6.5a8 8 0 0 1 0 11" />}
+              </svg>
+            </button>
+            <button type="button" aria-label="Substitute" title="Substitute" onClick={() => onSubstitute(heroId)} className="pill size-9 !p-0">
+              <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5 fill-none stroke-current" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+                <path d="M4 8h13l-3.5-3.5M20 16H7l3.5 3.5" />
+              </svg>
+            </button>
+            {canRestore?.[heroId] && onRestore && (
+              <button type="button" aria-label="Switch back" title="Switch back" onClick={() => onRestore(heroId)} className="pill size-9 !p-0 hover:bg-mint-pop">
+                <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5 fill-none stroke-current" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
+                  <path d="M9 7L4.5 11.5 9 16" />
+                  <path d="M5 11.5h9a5 5 0 0 1 0 10h-3" />
+                </svg>
+              </button>
+            )}
+          </div>
+        );
+      })()}
       {box && addSlot && (
         <button
           type="button"

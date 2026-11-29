@@ -2,8 +2,9 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DrawError, draw } from "@/lib/espresso/client";
-import { BEATS, SONGS, type Pick, type Role, guessRole, resolvePick } from "@/lib/music/library";
+import { BEATS, DRUM_VOICES, SONGS, type Pick, type Role, guessRole, resolvePick } from "@/lib/music/library";
 import { buildInstrument } from "@/lib/music/build";
+import type { Instrument as Playable } from "@/lib/music/instrument";
 import { Engine } from "@/lib/music/engine";
 import { Player } from "@/lib/music/player";
 import { MAX_INSTRUMENTS } from "./arrangements";
@@ -233,7 +234,7 @@ export default function Studio() {
   const position = useCallback(() => player.current?.position() ?? -1, []);
   const parts = items.map((item) => {
     const role = roleOf(item);
-    return { role, track: resolvePick(pickForRole(role), role), muted: !!muted[item.id] };
+    return { id: item.id, role, track: resolvePick(pickForRole(role), role), muted: !!muted[item.id] };
   });
   useEffect(() => {
     player.current?.set(parts, bpm, metronome);
@@ -252,6 +253,28 @@ export default function Studio() {
   // sound; ElevenLabs makes the sounds when a key is set, otherwise a synth stands in.
   const engine = useRef<Engine | null>(null);
   const wired = useRef(new WeakSet<SVGSVGElement>());
+  // Each drawing's playable parts, so the band's playback can show its notes on them.
+  const playables = useRef(new Map<string, Playable>());
+
+  /** A note just sounded in playback: light the matching part of that instrument's drawing. */
+  const showNote = useCallback((id: string, role: Role, pitch: number) => {
+    const made = playables.current.get(id);
+    if (!made) return;
+    if (role === "rhythm") {
+      // Drums go by register: low voices to the biggest (lowest) parts, high ones to the smallest.
+      const pool = made.beats.length
+        ? [...made.beats].sort((a, b) => a.rate - b.rate)
+        : [...made.melody].sort((a, b) => a.midi - b.midi);
+      if (!pool.length) return;
+      const register = DRUM_VOICES[pitch]?.register ?? "mid";
+      const at = register === "low" ? 0 : register === "high" ? pool.length - 1 : Math.floor(pool.length / 2);
+      made.show(pool[at]);
+    } else {
+      const key = made.melody.length ? made.nearest(pitch) : made.beats[pitch % Math.max(1, made.beats.length)];
+      if (key) made.show(key);
+    }
+  }, []);
+
   const onDrawing = useCallback(
     async (id: string, el: SVGSVGElement) => {
       if (wired.current.has(el)) return;
@@ -262,6 +285,7 @@ export default function Studio() {
       const built = await buildInstrument(sound, el, name);
       if ("problem" in built || !el.isConnected) return;
       built.instrument.listen(el, undefined, () => heroIdRef.current === id);
+      playables.current.set(id, built.instrument);
       if (built.design.samples) for (const v of built.design.voices) void built.instrument.loadSound(v.part);
     },
     [],
@@ -270,6 +294,14 @@ export default function Studio() {
   // Spotlight-style add bar, opened from the add spot in the collage or Cmd/Ctrl+K.
   const spotlight = useRef<HTMLDialogElement>(null);
   const trackPicker = useRef<HTMLDialogElement>(null);
+
+  /** A new empty track at the current tempo: notes come later from recording or a beat. */
+  const addBlankTrack = () => {
+    const id = newId();
+    setTracks((all) => [...all, { id, name: `Track ${all.length + 1}`, pick: null, bpm, rhythmPreset: "" }]);
+    setActiveTrackId(id);
+    trackPicker.current?.close();
+  };
   const openAdd = () => {
     if (!full) {
       setSubstituteId(null);
@@ -371,6 +403,7 @@ export default function Studio() {
             onPlay={() => {
               // Make and wake the audio inside the click, where browsers allow it.
               player.current ??= new Player();
+              player.current.onNote = showNote;
               void player.current.ctx.resume();
               setPlaying((p) => !p);
             }}
@@ -385,6 +418,14 @@ export default function Studio() {
             onAdd={full ? undefined : openAdd}
             onDrawing={onDrawing}
             muted={muted}
+            onMute={(id) => setMuted((all) => ({ ...all, [id]: !all[id] }))}
+            onSubstitute={(id) => {
+              setSubstituteId(id);
+              setName("");
+              spotlight.current?.showModal();
+            }}
+            canRestore={Object.fromEntries(Object.entries(previous).map(([id, stack]) => [id, stack.length > 0]))}
+            onRestore={restorePrevious}
           />
           <div className="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-1.5 overflow-x-auto px-1 py-2" role="tablist" aria-label="Band tracks">
             {tracks.map((track) => (
@@ -415,14 +456,6 @@ export default function Studio() {
                   onRole={(next) => setRoles((all) => ({ ...all, [heroItem.id]: next }))}
                   rhythmPreset={activeTrack?.rhythmPreset ?? ""}
                   onRhythmPreset={setTrackRhythm}
-                  muted={!!muted[heroItem.id]}
-                  onMute={() => setMuted((all) => ({ ...all, [heroItem.id]: !all[heroItem.id] }))}
-                  onSubstitute={() => {
-                    setSubstituteId(heroItem.id);
-                    setName("");
-                    spotlight.current?.showModal();
-                  }}
-                  onRestore={(previous[heroItem.id]?.length ?? 0) > 0 ? () => restorePrevious(heroItem.id) : undefined}
                 />
               );
             })()}
@@ -440,8 +473,9 @@ export default function Studio() {
             className="field w-full px-4 py-2.5 text-body-lg"
           />
           <p className="text-caption">Song search is not connected yet.</p>
-          <div className="flex items-center gap-4">
+          <div className="flex flex-wrap items-center gap-4">
             <button type="submit" disabled className="pill">Search</button>
+            <button type="button" onClick={addBlankTrack} className="pill hover:bg-mint-pop">Blank track</button>
             <button type="button" onClick={() => trackPicker.current?.close()} className="min-h-6 px-1 text-caption font-bold underline decoration-1 underline-offset-4 hover:decoration-2">Cancel</button>
           </div>
         </form>

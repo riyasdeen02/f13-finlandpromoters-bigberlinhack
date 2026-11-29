@@ -4,6 +4,8 @@ import { mtof } from "./notes";
 
 /** One instrument's part, as the player needs it. */
 export interface Part {
+  /** Which instrument this part belongs to, so notes can be shown on its drawing. */
+  id?: string;
   role: Role;
   track: Track;
   muted?: boolean;
@@ -25,6 +27,8 @@ export class Player {
   private bpm = 100;
   private metronome = true;
   private timer: ReturnType<typeof setInterval> | null = null;
+  /** Called at the moment each note is heard (not when it is scheduled). */
+  onNote?: (id: string, role: Role, pitch: number) => void;
   /** Audio time of beat 0. */
   private zero = 0;
   /** Everything before this beat is scheduled. */
@@ -97,7 +101,7 @@ export class Player {
       for (let b = Math.ceil(from); b < until; b++) this.click(at(b), b % 4 === 0);
     }
 
-    for (const { role, track, muted } of this.parts) {
+    for (const { id, role, track, muted } of this.parts) {
       if (muted) continue;
       for (let rep = Math.floor(from / LOOP_BEATS); rep * LOOP_BEATS < until; rep++) {
         for (const note of track.notes) {
@@ -105,6 +109,10 @@ export class Player {
           if (beat < from || beat >= until) continue;
           const when = at(beat);
           const length = note.len * this.spb;
+          if (id && this.onNote) {
+            const report = this.onNote;
+            setTimeout(() => report(id, role, note.pitch), Math.max(0, (when - this.ctx.currentTime) * 1000));
+          }
           if (role === "rhythm") this.drum(note.pitch, when, note.vel ?? 1);
           else if (role === "bass") this.bass(note.pitch, when, length);
           else this.pluck(note.pitch, when, length);

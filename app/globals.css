@@ -253,12 +253,45 @@ body::before {
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
-/* Side instruments rest on their photo, then reveal their playable drawing while hovered. */
-.instrument:not([data-hero]):hover .stage {
-  opacity: 1 !important;
+/*
+ * Side instruments rest on their photo, then reveal their playable drawing while hovered.
+ * Only the drawing's own shapes hide under the photo: its effects layer (lit parts, squiggles,
+ * rings) stays visible, so playback shows on side instruments too.
+ */
+.stage.under-photo svg > :not(.overlay) {
+  opacity: 0;
+  transition: opacity 200ms var(--ease-out-expo);
+}
+.instrument:not([data-hero]):hover .stage.under-photo svg > :not(.overlay) {
+  opacity: 1;
 }
 .instrument:not([data-hero]):hover .photo-reference {
   opacity: 0 !important;
+}
+/*
+ * The hover must read at a glance: the piece lifts and tilts like a sticker being picked up, and
+ * the revealed drawing gets a black hand-cut outline. Individual `scale` / `rotate` are used so
+ * they never fight the entrance animation, which animates `transform`.
+ */
+.instrument:not([data-hero]) .instrument-enter {
+  transition: scale 320ms var(--ease-out-expo), rotate 320ms var(--ease-out-expo);
+}
+.instrument:not([data-hero]):hover .instrument-enter {
+  scale: 1.1;
+  rotate: -4deg;
+}
+.instrument:not([data-hero]) .stage {
+  transition: filter 200ms var(--ease-out-expo);
+}
+.instrument:not([data-hero]):hover .stage {
+  filter: drop-shadow(2px 0 0 var(--color-carbon)) drop-shadow(-2px 0 0 var(--color-carbon))
+    drop-shadow(0 2px 0 var(--color-carbon)) drop-shadow(0 -2px 0 var(--color-carbon));
+}
+@media (prefers-reduced-motion: reduce) {
+  .instrument:not([data-hero]):hover .instrument-enter {
+    scale: none;
+    rotate: none;
+  }
 }
 /* A struck or held part: an Ember sticker copy, outlined in black, drawn above the drawing. */
 .stage .lit path {
@@ -275,6 +308,10 @@ body::before {
 }
 .stage .photo {
   pointer-events: none;
+}
+/* Squiggles burst past the drawing's own frame. */
+.stage svg {
+  overflow: visible;
 }
 .stage .overlay {
   pointer-events: none;
