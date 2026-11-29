@@ -41,7 +41,39 @@ export interface Design {
   voices: Voice[];
   /** False when no sound key is set and the browser synth is used. */
   samples: boolean;
+  /** What the object suits best in a band: carrying the tune, or keeping the beat. */
+  role?: "melody" | "rhythm";
+  /**
+   * The rest of an everyday object: parts that are not played as notes but still sound when
+   * struck, each with what it is made of. A knock on a toaster's body is a knock on metal.
+   */
+  taps?: Tap[];
 }
+
+export const MATERIALS = ["metal", "glass", "plastic", "wood", "rubber", "ceramic", "fabric", "paper", "stone"] as const;
+export type Material = (typeof MATERIALS)[number];
+
+export interface Tap {
+  /** Exact part name from the drawing. */
+  part: string;
+  material: Material;
+}
+
+/**
+ * What a knock on each material sounds like, for the sound generator. One sound per material,
+ * shared by every object: the size of the part struck then sets how high or low it rings.
+ */
+export const KNOCK: Record<Material, string> = {
+  metal: "One single knuckle knock on a hollow thin sheet metal casing. Short dry metallic clank. Close microphone, no reverb, no echo.",
+  glass: "One single fingernail tap on a thick drinking glass. Short clear dry clink. Close microphone, no reverb, no echo.",
+  plastic: "One single knuckle knock on a hollow hard plastic casing. Short dull dry tock. Close microphone, no reverb, no echo.",
+  wood: "One single knuckle knock on a solid wooden board. Short warm dry knock. Close microphone, no reverb, no echo.",
+  rubber: "One single finger flick on a thick soft rubber surface. Short dull dry thud. Close microphone, no reverb, no echo.",
+  ceramic: "One single tap of a teaspoon on a ceramic mug. Short bright dry clink. Close microphone, no reverb, no echo.",
+  fabric: "One single pat of a hand on a firm cushion. Short soft dry thump. Close microphone, no reverb, no echo.",
+  paper: "One single finger tap on an empty cardboard box. Short hollow dry thump. Close microphone, no reverb, no echo.",
+  stone: "One single knock of a pebble on a stone slab. Short hard dry click. Close microphone, no reverb, no echo.",
+};
 
 /** [midi note or null for a rest, length in beats] */
 export type Note = [number | null, number];

@@ -4,7 +4,7 @@ import { DRUM_VOICES, type Role } from "./library";
 import { mtof, noteName, scaleNotes } from "./notes";
 import { samplePitch } from "./pitch";
 import { Synth } from "./synth";
-import type { Design, Timbre, Tune, Voice } from "./types";
+import { KNOCK, type Design, type Material, type Timbre, type Tune, type Voice } from "./types";
 
 /** One playable piece of the drawing. */
 export interface Key {
@@ -39,7 +39,24 @@ interface Running {
   base: number;
   /** Octaves to move so the keys sit near the recording's own pitch. */
   shift: number;
+  /**
+   * For a real instrument: recordings of single notes, low, middle and high, each with the
+   * pitch it turned out to have. A note is played from the nearest one, so no recording is
+   * stretched far from how the instrument really sounds there.
+   */
+  zones?: { buffer: AudioBuffer; hz: number; loop: AudioBuffer | null }[];
 }
+
+/** What to ask the sound generator for, for each drum of a real kit. */
+const DRUM_SOUND: Partial<Record<Timbre, [string, number]>> = {
+  kick: ["One single hit on an acoustic bass drum, deep and round. Studio recording, dry, close microphone, no reverb, no echo.", 0.8],
+  snare: ["One single hit on an acoustic snare drum, crisp. Studio recording, dry, close microphone, no reverb, no echo.", 0.6],
+  hat: ["One single tick on a closed hi-hat cymbal, short and tight. Studio recording, dry, close microphone, no reverb, no echo.", 0.5],
+  cymbal: ["One single hit on a crash cymbal, left to ring out. Studio recording, close microphone, no reverb, no echo.", 2],
+  tom: ["One single hit on an acoustic tom drum, warm and round. Studio recording, dry, close microphone, no reverb, no echo.", 0.8],
+};
+/** Instruments whose note lasts as long as it is held. */
+const HELD: Timbre[] = ["wind", "brass", "bowed"];
 
 const DRUMS: Timbre[] = ["kick", "snare", "hat", "cymbal", "tom"];
 
@@ -145,6 +162,14 @@ export class Instrument {
   private lights: SVGGElement;
   private synth: Synth;
   private photo: SVGImageElement | null = null;
+  /** Parts that are not played as notes but still sound when struck: what each is made of, and how big it is. */
+  private tapEls = new Map<SVGGElement, { material: Material; rate: number }>();
+  /** One knock per material. */
+  private knocks = new Map<Material, AudioBuffer>();
+  /** Called when a spot is played by hand (a key pressed, a part knocked on): how a part is played in. */
+  onPlayed?: (spot: number) => void;
+  /** When each part was last struck by the band's rhythm, on the audio clock. */
+  private struckAt = new Map<string, number>();
   private lit = new Map<Key, SVGGElement>();
   private next: SVGGElement[] = [];
   private held = new Map<Key, { timer: ReturnType<typeof setTimeout>; stop?: () => void; at: number }>();
@@ -182,6 +207,21 @@ export class Instrument {
       this.voices.set(voice.part, { voice, keys, base: mtof(centre), shift: 0 });
       if (voice.kind === "pitched") this.melody = keys;
       else this.beats.push(keys[0]);
+    }
+
+    // The rest of an everyday object sounds too: a knock on it is a knock on what it is made of.
+    // A big part rings lower than a small one.
+    const whole = (svg.viewBox.baseVal.width || 1000) * (svg.viewBox.baseVal.height || 1000);
+    for (const tap of design.taps ?? []) {
+      for (const el of svg.querySelectorAll<SVGGElement>("g[data-part]")) {
+        if (el.dataset.part !== tap.part || this.byEl.has(el)) continue;
+        const box = el.getBBox();
+        const share = Math.min(1, (box.width * box.height) / whole);
+        // From 1.5 for a tiny part down to 0.7 for one that fills the drawing.
+        const rate = 1.5 - 0.8 * Math.min(1, Math.sqrt(share) * 1.6);
+        el.dataset.tap = tap.material;
+        this.tapEls.set(el, { material: tap.material, rate });
+      }
     }
 
     this.adopt(svg);
@@ -648,13 +688,86 @@ export class Instrument {
     return keys?.[Math.floor(keys.length / 2)];
   }
 
+  /** Fetch the knock of every material the object is made of. A material whose sound fails gets the stand-in. */
+  async loadTaps(): Promise<void> {
+    const materials = new Set([...this.tapEls.values()].map((t) => t.material));
+    await Promise.all(
+      [...materials].map(async (material) => {
+        try {
+          const buffer = await this.engine.load(`/api/sound?t=${encodeURIComponent(KNOCK[material])}&s=0.5`);
+          this.knocks.set(material, this.engine.tidy(buffer));
+        } catch {
+          // The stand-in knock plays instead.
+        }
+      }),
+    );
+  }
+
+  /**
+   * Everything on the object that can be struck, in a fixed order: its keys, then the parts
+   * that only knock. A note played in by hand remembers its spot by its place in this list.
+   */
+  get spots(): (Key | SVGGElement)[] {
+    const keys = new Set<Key>();
+    for (const running of this.voices.values()) for (const key of running.keys) keys.add(key);
+    return [...keys, ...this.tapEls.keys()];
+  }
+
+  /** What a spot is, for writing a played-in note down: its note, and how low or high it sounds among the others. */
+  spotInfo(spot: number): { midi: number; register: "low" | "mid" | "high" } | undefined {
+    const at = this.spots[spot];
+    if (!at) return undefined;
+    const third = (rank: number, of: number): "low" | "mid" | "high" => (of <= 1 ? "mid" : rank / (of - 1) < 0.34 ? "low" : rank / (of - 1) > 0.66 ? "high" : "mid");
+    if (at instanceof SVGGElement) {
+      const rate = this.tapEls.get(at)?.rate ?? 1;
+      return { midi: 60, register: rate < 0.95 ? "low" : rate > 1.25 ? "high" : "mid" };
+    }
+    if (at.kind === "pitched") {
+      const order = [...this.melody].sort((a, b) => a.midi - b.midi);
+      return { midi: at.midi, register: third(order.indexOf(at), order.length) };
+    }
+    const order = [...this.beats].sort((a, b) => a.rate - b.rate);
+    return { midi: at.midi, register: third(Math.max(0, order.indexOf(at)), order.length) };
+  }
+
+  /** Show a spot being played by the band: a key lights, a knocked part flinches. */
+  showSpot(spot: number) {
+    const at = this.spots[spot];
+    if (!at) return;
+    if (at instanceof SVGGElement) this.flinch(at);
+    else this.show(at);
+  }
+
+  private flinch(el: SVGGElement) {
+    el.animate([{ transform: "scale(1)" }, { transform: "scale(0.97)", offset: 0.25 }, { transform: "scale(1)" }], {
+      duration: 180,
+      easing: "ease-out",
+    });
+  }
+
+  /** The struck part under the pointer that is not a key, if any. */
+  private tapOf(target: Element | null): SVGGElement | undefined {
+    const g = target?.closest?.("g[data-tap]") as SVGGElement | null;
+    return g && this.tapEls.has(g) ? g : undefined;
+  }
+
+  /** Strike a part that is not a key: the knock of its material, and a small flinch. */
+  private tap(el: SVGGElement) {
+    const made = this.tapEls.get(el);
+    if (!made) return;
+    const knock = this.knocks.get(made.material);
+    if (knock) this.engine.sample(knock, made.rate * (0.97 + Math.random() * 0.06), 0.8);
+    else this.engine.thump(1 / made.rate, 0.5);
+    this.flinch(el);
+    this.onPlayed?.(this.spots.indexOf(el));
+  }
+
   /** Fetch the real sound for a part. Resolves false if it could not be made. */
   async loadSound(part: string): Promise<boolean> {
     const running = this.voices.get(part);
     if (!running) return false;
     const { voice } = running;
-    // A real instrument's part is played by its built-in model: nothing to fetch.
-    if (voice.timbre) return true;
+    if (voice.timbre) return this.loadReal(running);
     try {
       const buffer = this.engine.tidy(
         await this.engine.load(`/api/sound?t=${encodeURIComponent(voice.sound)}&s=${voice.seconds}`),
@@ -671,6 +784,69 @@ export class Instrument {
     } catch {
       return false;
     }
+  }
+
+  /**
+   * A real instrument is played from recordings of the real thing, not from a built-in model:
+   * a model of a piano or a guitar is recognisable but sounds synthetic. A drum gets one
+   * recording of its hit. A note-making part gets three single notes, low, middle and high;
+   * each is measured for the pitch it came out at, since the generator cannot be told a note.
+   * Until they arrive, or if they cannot be made, the built-in model plays instead.
+   */
+  private async loadReal(running: Running): Promise<boolean> {
+    const { voice } = running;
+    const timbre = voice.timbre;
+    if (!timbre) return false;
+    const fetch = async (text: string, seconds: number) =>
+      this.engine.tidy(await this.engine.load(`/api/sound?t=${encodeURIComponent(text.slice(0, 220))}&s=${seconds}`));
+    try {
+      const drum = DRUM_SOUND[timbre];
+      if (drum) {
+        running.buffer = await fetch(drum[0], drum[1]);
+        return true;
+      }
+      const held = HELD.includes(timbre);
+      const what = voice.sound.replace(/[.\s]+$/, "");
+      const made = await Promise.all(
+        (["low", "middle", "high"] as const).map(async (register) => {
+          try {
+            const buffer = await fetch(
+              `${what}. One single ${register} note, ${held ? "held steady" : "played once and left to ring"}. Studio recording, dry, no reverb, no other instruments.`,
+              2,
+            );
+            const hz = samplePitch(buffer);
+            return hz ? { buffer, hz, loop: held ? this.engine.makeLoop(buffer) : null } : null;
+          } catch {
+            return null;
+          }
+        }),
+      );
+      const zones = made.filter((z): z is NonNullable<typeof z> => z !== null);
+      if (zones.length === 0) return false;
+      running.zones = zones;
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether a real instrument's part has its recordings yet. Without them its built-in model plays. */
+  private recorded(running: Running): boolean {
+    return !!(running.zones?.length || (running.buffer && running.voice.timbre));
+  }
+
+  /** The recording to play a note from, and how much faster or slower, for a real instrument's note-making part. */
+  private zoneFor(running: Running, note: number) {
+    const hz = mtof(note);
+    const zones = running.zones;
+    if (!zones?.length) return null;
+    let best = zones[0];
+    for (const zone of zones) if (Math.abs(Math.log2(hz / zone.hz)) < Math.abs(Math.log2(hz / best.hz))) best = zone;
+    let rate = hz / best.hz;
+    // Beyond an octave either way a recording stops sounding like itself: fold the note in.
+    while (rate > 2.1) rate /= 2;
+    while (rate < 0.48) rate *= 2;
+    return { buffer: best.buffer, rate, loop: best.loop };
   }
 
   /**
@@ -750,7 +926,12 @@ export class Instrument {
     const note = midi ?? key.midi;
     const timbre = running.voice.timbre;
     const now = this.engine.ctx.currentTime;
-    if (timbre) {
+    if (timbre && this.recorded(running)) {
+      // A real instrument, from its recordings: a drum's own hit, or the note nearest in pitch.
+      const zone = this.zoneFor(running, note);
+      if (zone) this.engine.sample(zone.buffer, zone.rate, 0.9);
+      else if (running.buffer) this.engine.sample(running.buffer, key.kind === "hit" ? key.rate : 1, 0.9);
+    } else if (timbre) {
       // A held wind or bowed note is one long note, started by `press`, not a short one first.
       if (!(held && this.synth.sustains(timbre))) {
         this.synth.play(timbre, midi ?? this.ownNote(key, timbre), now);
@@ -807,13 +988,19 @@ export class Instrument {
         if (key.kind !== "pitched") return;
         const { running, note } = made;
         // Strings, keys and bars ring out by themselves; there is nothing to hold.
-        if (running.voice.timbre) return;
+        if (running.voice.timbre) {
+          // A recorded wind or bowed note carries on for as long as the key is down.
+          const zone = this.zoneFor(running, note);
+          if (zone?.loop) entry.stop = this.engine.hold(zone.loop, zone.rate);
+          return;
+        }
         entry.stop = running.loop ? this.engine.hold(running.loop, this.rateFor(running, note)) : this.engine.drone(note);
       }, 180),
     };
     const timbre = made.running.voice.timbre;
-    if (timbre && key.kind === "pitched" && this.synth.sustains(timbre)) entry.stop = this.synth.hold(timbre, made.note);
+    if (timbre && !this.recorded(made.running) && key.kind === "pitched" && this.synth.sustains(timbre)) entry.stop = this.synth.hold(timbre, made.note);
     this.held.set(key, entry);
+    this.onPlayed?.(this.spots.indexOf(key));
   }
 
   /** Key up. */
@@ -866,8 +1053,15 @@ export class Instrument {
     };
     svg.addEventListener("pointermove", highlight);
     svg.addEventListener("pointerleave", clearHighlight);
+    // The part last knocked on, so dragging across one part knocks it once.
+    let knocked: SVGGElement | null = null;
     const go = (target: Element | null) => {
       const key = this.keyOf(target) ?? null;
+      const struck = key ? null : (this.tapOf(target) ?? null);
+      if (struck !== knocked) {
+        knocked = struck;
+        if (struck) this.tap(struck);
+      }
       if (key === down) return;
       if (down) this.release(down);
       down = key;
@@ -878,6 +1072,7 @@ export class Instrument {
     };
     const end = () => {
       active = false;
+      knocked = null;
       if (down) this.release(down);
       down = null;
     };
@@ -922,26 +1117,59 @@ export class Instrument {
    * Play a note of the band's song with this object's own sound, at an exact time.
    * Returns false when that sound has not arrived yet, so the caller can fall back to a synth.
    */
-  playAt(role: Role, pitch: number, when: number, vel = 1, length?: number): boolean {
-    const key = this.keyFor(role, pitch);
+  playAt(role: Role, pitch: number, when: number, vel = 1, length?: number, spot?: number): boolean {
+    // A note that was played in by hand goes back to the very spot that was struck.
+    const struck = spot === undefined ? undefined : this.spots[spot];
+    if (struck instanceof SVGGElement) {
+      const made = this.tapEls.get(struck);
+      const knock = made && this.knocks.get(made.material);
+      if (!made || !knock) return false;
+      this.engine.sampleAt(knock, made.rate, 0.8 * Math.min(1, Math.max(0.2, vel)), when);
+      return true;
+    }
+    const key = struck ?? this.keyFor(role, pitch);
     const running = key && this.voices.get(key.part);
     if (!key || !running) return false;
+    if (role === "rhythm" && !struck) {
+      // An object has fewer sounds than a beat has drums, so several drums share a part. When
+      // they fall on the same moment the part is struck once, not stacked into one loud hit.
+      const last = this.struckAt.get(key.part);
+      if (last !== undefined && Math.abs(when - last) < 0.03) return true;
+      this.struckAt.set(key.part, when);
+    }
     const timbre = running.voice.timbre;
-    if (timbre) {
-      // A real instrument: its built-in model, at the true pitch.
+    if (timbre && !this.recorded(running)) {
+      // A real instrument whose recordings have not arrived: its built-in model, at the true pitch.
       const note = role !== "rhythm" && key.kind === "pitched" ? pitch : this.ownNote(key, timbre);
       this.synth.play(timbre, note, when, vel, length);
       return true;
     }
+    const level = 0.9 * Math.min(1, Math.max(0.2, vel));
+    if (timbre && running.zones?.length) {
+      // A real instrument's note, from the recording nearest in pitch.
+      const zone = this.zoneFor(running, role !== "rhythm" && key.kind === "pitched" && !struck ? pitch : key.midi);
+      if (!zone) return false;
+      this.engine.sampleAt(zone.buffer, zone.rate, level, when);
+      return true;
+    }
     if (!running.buffer) return false;
+    if (timbre) {
+      // A real drum: its own recorded hit, as it is.
+      this.engine.sampleAt(running.buffer, key.kind === "hit" ? key.rate : 1, level, when);
+      return true;
+    }
     let rate: number;
-    if (role === "rhythm") {
+    if (struck && key.kind === "pitched") rate = this.rateFor(running, key.midi);
+    else if (role === "rhythm") {
       const register = DRUM_VOICES[pitch]?.register ?? "mid";
       // A pitched part standing in for a drum: low, middle and high versions of its one sound.
       rate = key.kind === "hit" ? key.rate : register === "low" ? 0.7 : register === "high" ? 1.4 : 1;
     } else if (key.kind === "pitched") rate = this.rateFor(running, pitch);
     else rate = key.rate;
-    this.engine.sampleAt(running.buffer, rate, 0.9 * Math.min(1, Math.max(0.2, vel)), when);
+    // Hats, shakers and cymbals come thick and fast and all land on the object's brightest
+    // part: played at full strength that is a metallic rattle, so they sit well under the rest.
+    const under = role === "rhythm" && DRUM_VOICES[pitch]?.register === "high" ? 0.45 : 1;
+    this.engine.sampleAt(running.buffer, rate, 0.9 * under * Math.min(1, Math.max(0.2, vel)), when);
     return true;
   }
 

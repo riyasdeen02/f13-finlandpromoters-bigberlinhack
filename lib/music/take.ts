@@ -45,14 +45,20 @@ function tidyMelody(notes: TrackNote[]): TrackNote[] {
 }
 
 /**
- * A hummed recording as a melody or harmony part. Null when no tune was heard.
- * With `fromFirst`, the tune starts on beat one wherever in the recording it began: for a
- * recording made freely, without a count-in.
+ * Where beat one is in a recording: `true` puts it at the first sound (a recording made freely,
+ * with nothing to keep time to); a number is the second it falls on, known when the band was
+ * playing along. Singers follow the click they hear, so with a band the band's clock is the
+ * one to trust: timing everything from the first note puts the rest of the tune late.
  */
-export function humToTrack(samples: Float32Array, rate: number, bpm: number, role: Role, fromFirst = false): Track | null {
+export type BeatOne = boolean | number;
+
+/**
+ * A hummed recording as a melody or harmony part. Null when no tune was heard.
+ */
+export function humToTrack(samples: Float32Array, rate: number, bpm: number, role: Role, fromFirst: BeatOne = false): Track | null {
   const all = hearNotes(samples, rate);
   if (all.length === 0) return null;
-  const lead = fromFirst ? all[0].start - LATENCY : 0;
+  const lead = typeof fromFirst === "number" ? fromFirst : fromFirst ? all[0].start - LATENCY : 0;
   const heard = all.map((n) => ({ ...n, start: n.start - lead, end: n.end - lead }));
   // Whatever octave it was sung in, the part sits where its role belongs.
   const shift = 12 * Math.round(((role === "bass" ? 45 : 66) - middle(heard.map((n) => n.midi))) / 12);
@@ -132,7 +138,7 @@ function brightness(samples: Float32Array, at: number, rate: number): number {
  * brightness into as many bands as the object has sounds: the darkest hits go to its low
  * part, the brightest to its high part. Null when no hits were heard.
  */
-export function beatboxToTrack(samples: Float32Array, rate: number, bpm: number, bands: number, fromFirst = false): Track | null {
+export function beatboxToTrack(samples: Float32Array, rate: number, bpm: number, bands: number, fromFirst: BeatOne = false): Track | null {
   // Loudness every 5 ms.
   const hop = Math.round(rate * 0.005);
   const win = hop * 2;
@@ -165,8 +171,8 @@ export function beatboxToTrack(samples: Float32Array, rate: number, bpm: number,
   const strongest = Math.max(0, ...hits.map((h) => h.peak));
   for (let i = hits.length - 1; i >= 0; i--) if (hits[i].peak < strongest * 0.14) hits.splice(i, 1);
   if (hits.length === 0) return null;
-  if (fromFirst) {
-    const lead = hits[0].time - LATENCY;
+  if (fromFirst !== false) {
+    const lead = typeof fromFirst === "number" ? fromFirst : hits[0].time - LATENCY;
     for (const h of hits) h.time -= lead;
   }
 

@@ -1,5 +1,6 @@
 import { askJson } from "@/lib/gemini/server";
 import { BEATS, LOOP_BEATS, type Track, type TrackNote } from "@/lib/music/library";
+import { findKey, keyFromName } from "@/lib/music/harmony";
 import { cacheRead, cacheWrite, hashOf } from "@/lib/server-cache";
 
 export const maxDuration = 120;
@@ -19,6 +20,28 @@ interface Page {
   title: string;
   url: string;
   content: string;
+}
+
+const NOTE_NAMES = ["C", "C#", "D", "Eb", "E", "F", "F#", "G", "Ab", "A", "Bb", "B"];
+
+/**
+ * The key named for a song is often not the key its notes were written in (the song's famous
+ * key, with the tune given in another). The harmony and every hummed part follow the key, so a
+ * wrong one puts the whole band out of tune. When the notes do not fit the named key, the key
+ * they are actually in is used instead.
+ */
+function checkKey(song: FoundSong): FoundSong {
+  const notes = song.melody.notes;
+  if (notes.length === 0) return song;
+  const named = keyFromName(song.key);
+  if (named) {
+    const scale = named.minor ? [0, 2, 3, 5, 7, 8, 10, 11] : [0, 2, 4, 5, 7, 9, 11];
+    const total = notes.reduce((sum, n) => sum + n.len, 0);
+    const outside = notes.reduce((sum, n) => sum + (scale.includes((((n.pitch - named.tonic) % 12) + 12) % 12) ? 0 : n.len), 0);
+    if (outside / total <= 0.12) return song;
+  }
+  const heard = findKey(notes);
+  return { ...song, key: `${NOTE_NAMES[heard.tonic]} ${heard.minor ? "minor" : "major"}` };
 }
 
 /** Search the web for pages that write out the song's melody. Empty without a Tavily key. */
@@ -65,7 +88,7 @@ export async function POST(req: Request) {
 
   const file = `${hashOf(query.toLowerCase())}.json`;
   const kept = await cacheRead("songs", file);
-  if (kept) return Response.json(JSON.parse(kept.toString()));
+  if (kept) return Response.json(checkKey(JSON.parse(kept.toString())));
 
   const pages = await search(query);
   const sources = pages
@@ -125,5 +148,5 @@ Reply as JSON: {"name": string, "bpm": number, "beat": string, "key": string, "f
     sources: pages.map((p) => ({ title: p.title, url: p.url })).filter((p) => p.url),
   };
   await cacheWrite("songs", file, JSON.stringify(song));
-  return Response.json(song);
+  return Response.json(checkKey(song));
 }

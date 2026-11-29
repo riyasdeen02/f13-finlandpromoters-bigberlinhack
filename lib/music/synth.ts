@@ -75,6 +75,78 @@ export class Synth {
     return result;
   }
 
+  /**
+   * A piano note, built the way the real one sounds: a stack of overtones that are each a
+   * little sharp of where simple arithmetic puts them (stiff steel strings), the high ones
+   * dying away first; two strings a hair apart under the one key, so the note shimmers and
+   * swells instead of sitting still; a loud first moment that drops quickly into a long quiet
+   * ring; and the knock of the felt hammer at the start. Low notes are rich and long, high
+   * notes are pure and short. Made once per note and kept.
+   */
+  private piano(midi: number) {
+    const key = `grand:${midi}`;
+    const made = this.strings.get(key);
+    if (made) return made;
+    const sr = this.ctx.sampleRate;
+    const hz = mtof(midi);
+    // How long the note rings: about nine seconds low down, little more than one at the top.
+    const ring = Math.min(9, Math.max(1.3, 9 * 2 ** (-(midi - 36) / 20)));
+    const seconds = Math.min(4, ring * 0.75 + 0.6);
+    const length = Math.floor(sr * seconds);
+    const buffer = this.ctx.createBuffer(1, length, sr);
+    const out = buffer.getChannelData(0);
+    const stiff = 0.00016 * 2 ** ((midi - 48) / 14);
+    const count = Math.max(2, Math.min(20, Math.floor((0.45 * sr) / hz)));
+    // Fewer strong overtones the higher the note.
+    const slope = Math.min(1.9, Math.max(0.85, 0.85 + (midi - 40) / 55));
+    for (let n = 1; n <= count; n++) {
+      const partial = hz * n * Math.sqrt(1 + stiff * n * n);
+      if (partial > 0.47 * sr) break;
+      // The hammer strikes an eighth of the way along the string, which weakens every eighth overtone.
+      const level = (Math.max(0.18, Math.abs(Math.sin((n * Math.PI) / 8))) / n ** slope) * (n === 1 ? 1.15 : 1);
+      const slow = ring / 6.9 / (1 + 0.1 * n ** 1.25);
+      const fast = slow / 3.6;
+      for (const [cents, share] of [[-0.8, 0.55], [1.1, 0.45]] as const) {
+        // A sine made by a two-step recurrence: far quicker than calling sin for every sample.
+        const w = (2 * Math.PI * partial * 2 ** (cents / 1200)) / sr;
+        const turn = 2 * Math.cos(w);
+        let y1 = Math.sin(-w + n * 0.9);
+        let y2 = Math.sin(-2 * w + n * 0.9);
+        const a = Math.exp(-1 / (fast * sr));
+        const b = Math.exp(-1 / (slow * sr));
+        let quick = 0.65 * level * share;
+        let long = 0.35 * level * share;
+        for (let i = 0; i < length; i++) {
+          const y = turn * y1 - y2;
+          y2 = y1;
+          y1 = y;
+          out[i] += y * (quick + long);
+          quick *= a;
+          long *= b;
+        }
+      }
+    }
+    // The hammer: a short soft knock, darker for low notes.
+    let felt = 0;
+    const knock = Math.floor(sr * 0.02);
+    const dark = Math.min(0.5, 0.08 + hz / 4000);
+    for (let i = 0; i < knock; i++) {
+      felt += dark * (Math.random() * 2 - 1 - felt);
+      out[i] += felt * 0.5 * (1 - i / knock) ** 2;
+    }
+    // A two millisecond rise, so the start is a strike and not a click; a fade at the far end.
+    const rise = Math.floor(sr * 0.002);
+    for (let i = 0; i < rise; i++) out[i] *= i / rise;
+    const fade = Math.floor(sr * 0.25);
+    for (let i = 0; i < fade; i++) out[length - 1 - i] *= i / fade;
+    let peak = 0;
+    for (let i = 0; i < length; i++) peak = Math.max(peak, Math.abs(out[i]));
+    for (let i = 0; i < length; i++) out[i] *= 0.9 / (peak || 1);
+    const result = { buffer, rate: 1 };
+    this.strings.set(key, result);
+    return result;
+  }
+
   private buffered(buffer: AudioBuffer, rate: number, gain: number, when: number) {
     const src = this.ctx.createBufferSource();
     const amp = this.ctx.createGain();
@@ -204,10 +276,17 @@ export class Synth {
         return this.buffered(s.buffer, s.rate, 0.75 * gain, when);
       }
       case "piano": {
-        const s = this.string(midi, "piano");
-        // Two strings a hair apart, as under one piano key.
-        this.buffered(s.buffer, s.rate, 0.55 * gain, when);
-        return this.buffered(s.buffer, s.rate * 1.0018, 0.4 * gain, when);
+        const s = this.piano(midi);
+        // The note rings on after the key, as with the pedal half down, then the damper closes.
+        const src = this.ctx.createBufferSource();
+        const amp = this.ctx.createGain();
+        src.buffer = s.buffer;
+        const level = 0.8 * gain;
+        amp.gain.setValueAtTime(level, when);
+        amp.gain.setTargetAtTime(0, when + Math.max(1.1, length + 0.7), 0.3);
+        src.connect(amp).connect(this.out);
+        src.start(when);
+        return;
       }
       case "mallet":
         return this.struck(hz, when, 0.5 * gain, [[1, 1, Math.min(0.9, 180 / hz + 0.25)], [3.93, 0.3, 0.14], [9.5, 0.1, 0.06]]);

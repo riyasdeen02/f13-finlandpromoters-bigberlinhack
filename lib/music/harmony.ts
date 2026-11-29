@@ -57,6 +57,53 @@ export function findKey(notes: TrackNote[]): Key {
   return best;
 }
 
+/** The notes of a key, as steps above its home note. A minor key may raise its seventh. */
+const scaleOf = (key: Key) => (key.minor ? [0, 2, 3, 5, 7, 8, 10, 11] : [0, 2, 4, 5, 7, 9, 11]);
+
+/**
+ * Lock a melody to a key: every note outside the key's scale moves to the scale note next to
+ * it, so a hummed tune cannot be out of tune with the band. A note that sits exactly between
+ * two scale notes goes to the one nearer the note before it, which keeps the line smooth.
+ */
+export function lockToKey(track: Track, key: Key): Track {
+  if (track.kind !== "melody") return track;
+  const scale = scaleOf(key);
+  const inKey = (n: number) => scale.includes(pc(n - key.tonic));
+  let previous: number | null = null;
+  const notes = track.notes.map((n) => {
+    let pitch = n.pitch;
+    if (!inKey(pitch)) {
+      // Scale notes are never more than two semitones apart, so a neighbour is always in key.
+      const [down, up] = [pitch - 1, pitch + 1];
+      if (inKey(down) && inKey(up)) pitch = previous !== null && Math.abs(up - previous) < Math.abs(down - previous) ? up : down;
+      else pitch = inKey(down) ? down : up;
+    }
+    previous = pitch;
+    return { ...n, pitch };
+  });
+  return { ...track, notes };
+}
+
+/**
+ * Bring a tune into a key that something else already set. First the whole tune is moved, up
+ * or down by as little as possible, to where most of it lies on the key's scale: sung a tone
+ * too high, it comes down a tone and keeps its shape. Only what is still off the scale after
+ * that is nudged onto it.
+ */
+export function fitToKey(track: Track, key: Key): Track {
+  if (track.kind !== "melody" || track.notes.length === 0) return track;
+  const scale = scaleOf(key);
+  const off = (shift: number) =>
+    track.notes.reduce((sum, n) => sum + (scale.includes(pc(n.pitch + shift - key.tonic)) ? 0 : n.len), 0);
+  let best = 0;
+  for (const shift of [0, -1, 1, -2, 2, -3, 3, -4, 4, -5, 5, 6]) {
+    // A move has to earn its place: it must clearly beat staying put, and beat a smaller move.
+    if (off(shift) < off(best) - 0.26) best = shift;
+  }
+  const moved = best ? { ...track, notes: track.notes.map((n) => ({ ...n, pitch: n.pitch + best })) } : track;
+  return lockToKey(moved, key);
+}
+
 /** Chords change every two beats, as they do in most simple songs. */
 const SPAN = 2;
 

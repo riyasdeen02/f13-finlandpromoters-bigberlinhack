@@ -12,6 +12,11 @@ export interface TrackNote {
   pitch: number;
   /** How hard, 0 to 1. Missing means full: ghost notes are quiet, accents loud. */
   vel?: number;
+  /**
+   * For a part played in by hand: the very spot on the instrument that was struck (see
+   * `Instrument.spots`), so playback strikes the same one, whatever its pitch says.
+   */
+  spot?: number;
 }
 
 /** Every track loops over four bars of 4/4. */

@@ -1,6 +1,6 @@
 import "server-only";
 import { askJson } from "@/lib/gemini/server";
-import { DIRECTIONS, MOTIONS, TIMBRES, type PartCount, type Voice } from "@/lib/music/types";
+import { DIRECTIONS, MATERIALS, MOTIONS, TIMBRES, type Material, type PartCount, type Tap, type Voice } from "@/lib/music/types";
 import { cacheRead, cacheWrite, hashOf } from "@/lib/server-cache";
 import { motionPrompt, withMotions } from "./motion";
 
@@ -51,7 +51,7 @@ If the object is a real musical instrument, choose ONLY the parts that really ma
 For each chosen part give:
 - part: the exact name from the list
 - kind: "pitched" if it should play melodies, "hit" for percussion
-- sound: a prompt for a sound-effect generator, describing ONE single short dry isolated sound this part makes when played. No music, no melody, no background, no reverb tail. Under 20 words.
+- sound: a prompt for a sound-effect generator, describing ONE single short dry isolated sound this part makes when it is struck, tapped, flicked, plucked or squeezed by hand. Never the noise the object makes when it is working: no steam, hissing, motors, whirring, water, pouring, beeps or buzzing. No music, no melody, no background, no reverb tail. Under 20 words. Say what the part is made of (metal, glass, plastic, wood, rubber, ceramic): the material decides the sound more than anything else.
 - seconds: 0.5 to 2
 - motion: how the real part moves when it is played or used. One of: "lift" (comes off and drops back: a cap, a lid lifted straight up), "press" (pushed in a little: a button, a key, a pad), "slide" (travels along and returns: a drawer, a slider, a tray), "spin" (turns right round: a wheel, a knob, a dial), "flip" (hinges open and shut: a lid, a flap, a lever), "swing" (hangs and sways: a bell, a handle, a pendulum), "shake" (just trembles: a string, a drum skin, a solid body).
 - direction: the way it moves first, as seen in a normal front view: "up", "down", "left" or "right".
@@ -121,4 +121,123 @@ function fallback(object: string, parts: PartCount[]) {
 function onePitched(voices: Voice[]) {
   const first = voices.find((v) => v.kind === "pitched") ?? voices[0];
   for (const v of voices) v.kind = v === first ? "pitched" : "hit";
+}
+
+const DRUM_TIMBRES = new Set(["kick", "snare", "hat", "cymbal", "tom"]);
+// Words for a sound with a clear note in it, against a short noise.
+const TONAL = /\b(ring|rings|ringing|chime|bell|ding|ping|tone|tonal|note|hum|humming|whistl\w*|sing\w*|twang|pluck\w*|resonan\w*|boing|squeak\w*|honk|toot|beep|buzz\w*)\b/i;
+
+/**
+ * What an object suits best in a band: "melody" when it can carry a tune, "rhythm" when it is
+ * better keeping the beat. A real instrument is known by its sound: drums and cymbals keep the
+ * beat, everything else plays the tune. For an everyday object Gemini judges from how its
+ * parts sound (does it ring, hum or whistle, or does it click, thud and hiss) and how many
+ * separate pieces the tune would have to be played on. Kept, so an object is always the same.
+ */
+export async function roleFor(object: string, design: Designed, parts: PartCount[]): Promise<"melody" | "rhythm"> {
+  const melody = design.voices.find((v) => v.kind === "pitched");
+  // A real instrument: no need to ask.
+  if (melody?.timbre) return DRUM_TIMBRES.has(melody.timbre) ? "rhythm" : "melody";
+  const keys = melody ? (parts.find((p) => p.name === melody.part)?.count ?? 1) : 0;
+  const guess = (): "melody" | "rhythm" => (melody && TONAL.test(melody.sound) ? "melody" : "rhythm");
+  if (!melody) return "rhythm";
+  if (!process.env.GEMINI_API_KEY) return guess();
+
+  const name = `${hashOf(["v2", object, design.voices.map((v) => v.part), keys])}.txt`;
+  const kept = (await cacheRead("role", name))?.toString();
+  if (kept === "melody" || kept === "rhythm") return kept;
+  // Judged from the object itself. The sounds written for its parts are no guide: one part of
+  // every object is always given a ringing sound, so that it can play notes at all.
+  const answer = await askJson<{ role?: string }>(
+    `A toy turns any everyday object into an instrument in a small band. Each object either carries the tune or keeps the beat. Decide which this object suits best, from the sound the REAL object makes when people tap, squeeze, blow or use it.
+
+The object is: "${object}". The parts that can be played: ${design.voices.map((v) => v.part).join(", ")}.
+
+"melody": the real object makes a sound with a clear musical note in it, one that rings, sings, squeaks, whistles, hums or twangs. Examples: glass bottles, wine glasses, a bicycle bell, a kettle, a rubber duck, a squeaky toy, a ruler twanged on a desk, a rubber band, a comb, a metal bowl, keys on a ring, a spoon on a glass, a whistle, a horn.
+"rhythm": the real object makes short noises with no clear note: clicks, thuds, taps, knocks, hisses, rattles, scrapes, clunks, slams. Examples: a toaster, a coffee machine, a washing machine, a fridge, a stapler, a typewriter, a door, a table, a box, a bucket, a book, a shoe, a suitcase, a chair, a keyboard, a car.
+When in doubt choose "rhythm": a noise repeated as a beat sounds fine, a noise forced into a tune does not.
+
+Reply as JSON: {"role": "melody" or "rhythm"}`,
+  );
+  const role = answer?.role === "melody" || answer?.role === "rhythm" ? answer.role : null;
+  // Only a real answer is kept, as with the design itself.
+  if (role) await cacheWrite("role", name, role);
+  return role ?? guess();
+}
+
+// A material named in the part itself, for when Gemini cannot be asked.
+const MATERIAL_WORDS: [RegExp, Material][] = [
+  [/glass|window|lens|screen|bottle|jar|mirror/i, "glass"],
+  [/rubber|tyre|tire|gasket|seal|grip/i, "rubber"],
+  [/wood|timber|plank|board/i, "wood"],
+  [/ceramic|porcelain|china|mug|tile/i, "ceramic"],
+  [/fabric|cloth|cushion|strap|cord|cable|rope/i, "fabric"],
+  [/paper|card|label|book|page/i, "paper"],
+  [/stone|concrete|brick|marble/i, "stone"],
+  [/plastic|button|knob|handle|cap|lid|dial|switch/i, "plastic"],
+];
+
+// Sounds an object makes when it is working, as against when something strikes it.
+const WORKING = /steam|hiss|whir|motor|engine|pour|drip|water|boil|bubbl|grind|spray|vacuum|\bfan\b|beep|buzz|\bhum|running|sizzl|gurgl|whoosh|drone|rumbl|brew|flush|ignit/i;
+const STRUCK: Record<Material, string> = {
+  metal: "metallic clank",
+  glass: "clear clink",
+  plastic: "dull tock",
+  wood: "warm knock",
+  rubber: "dull thud",
+  ceramic: "bright clink",
+  fabric: "soft thump",
+  paper: "hollow thump",
+  stone: "hard click",
+};
+
+/**
+ * What the object is made of, part by part, and what follows from it.
+ *  - `taps`: the parts that are not played as notes, each with its material, so that striking
+ *    any of them sounds like what it is made of.
+ *  - `voices`: the playing parts, with any sound of the object at work (a steam wand hissing,
+ *    a motor whirring) replaced by the sound of that part being struck. The toy is played by
+ *    hitting things; a machine noise is not a note or a drum.
+ * A real musical instrument is left alone: nobody plays a guitar by knocking on it.
+ */
+export async function materialsFor(object: string, design: Designed, parts: PartCount[]): Promise<{ taps: Tap[]; voices: Voice[] }> {
+  if (design.voices.some((v) => v.timbre)) return { taps: [], voices: design.voices };
+  const names = parts.map((p) => p.name).slice(0, 70);
+  if (names.length === 0) return { taps: [], voices: design.voices };
+  const guess = (name: string): Material => MATERIAL_WORDS.find(([words]) => words.test(name))?.[1] ?? "metal";
+
+  const file = `${hashOf(["all", object, names])}.json`;
+  const kept = await cacheRead("material", file);
+  let made: Record<string, Material> | null = kept ? JSON.parse(kept.toString()) : null;
+  if (!made) {
+    const answer = process.env.GEMINI_API_KEY
+      ? await askJson<{ parts?: { part?: string; material?: string }[] }>(
+          `These are the drawn parts of "${object}": ${names.join(", ")}.
+For each part, say what the real thing is made of, as someone knocking on it would hear it. Choose one of: ${MATERIALS.join(", ")}.
+Think of the real object: a toaster's body is metal and its knob plastic; a kettle's window is glass; a chair's leg is wood; a car's tyre is rubber.
+Use the exact part names. Reply as JSON: {"parts": [{"part": string, "material": string}]}`,
+        )
+      : null;
+    const said: Record<string, Material> = {};
+    for (const p of answer?.parts ?? []) {
+      const material = MATERIALS.find((m) => m === p?.material);
+      if (p?.part && material) said[p.part] = material;
+    }
+    made = Object.fromEntries(names.map((name) => [name, said[name] ?? guess(name)]));
+    // Only a real answer is kept, as with the design itself.
+    if (Object.keys(said).length) await cacheWrite("material", file, JSON.stringify(made));
+  }
+  const of = made;
+  const played = new Set(design.voices.map((v) => v.part));
+  const voices = design.voices.map((v) => {
+    if (!WORKING.test(v.sound)) return v;
+    const material = of[v.part] ?? guess(v.part);
+    const ring = v.kind === "pitched" && (material === "metal" || material === "glass" || material === "ceramic") ? " that rings briefly with one clear note" : "";
+    return {
+      ...v,
+      sound: `A wooden stick hitting the ${material} ${v.part} of ${object} once. One single short dry ${STRUCK[material]}${ring}. Close microphone, no reverb, no echo.`.slice(0, 220),
+      seconds: Math.min(v.seconds, 1),
+    };
+  });
+  return { taps: names.filter((name) => !played.has(name)).map((part) => ({ part, material: of[part] })), voices };
 }

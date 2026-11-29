@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BEATS, LOOP_BARS, LOOP_BEATS, SONGS, type Pick, type Role, type Track, guessRole, resolvePick } from "@/lib/music/library";
-import { type Key, chordify, findKey, keyFromName } from "@/lib/music/harmony";
+import { type Key, chordify, findKey, fitToKey, keyFromName } from "@/lib/music/harmony";
 import { ftom, noteName } from "@/lib/music/notes";
 import { detectPitch } from "@/lib/music/pitch";
 import { beatboxToTrack, humToTrack } from "@/lib/music/take";
@@ -10,6 +10,7 @@ import { buildInstrument } from "@/lib/music/build";
 import type { Instrument as Playable } from "@/lib/music/instrument";
 import { Engine } from "@/lib/music/engine";
 import { Player } from "@/lib/music/player";
+import { PIECES, type Piece } from "@/lib/music/pieces";
 import { MAX_INSTRUMENTS } from "./arrangements";
 import { InstrumentPanel, type TakeState } from "./InstrumentPanel";
 import { type Instrument, Stage } from "./Stage";
@@ -93,6 +94,10 @@ export default function Studio() {
   // The instrument being recorded once its four bars have begun: its old part is silent and the
   // click is on, so the voice is recorded against the rest of the band.
   const [recordingId, setRecordingId] = useState<string | null>(null);
+  // What is being recorded. The microphone hears the speakers, so while a voice is recorded
+  // the band leaves out whatever would be mistaken for it: the tunes during a hum, the drums
+  // during a beatbox. Tapping a part in uses no microphone, and the whole band plays.
+  const [recordingKind, setRecordingKind] = useState<"hum" | "beatbox" | "tap">("hum");
   // Bumped to start the loop again from the top, as when a new take joins the band.
   const [round, setRound] = useState(0);
   // The transport. Each part plays through its object's own sounds, with a synth as the fallback.
@@ -242,26 +247,38 @@ export default function Studio() {
   const heroItem = items.find((i) => i.id === order[0]);
   // Instruments are Rhythm or Melody; a melody instrument can be switched to play the harmony.
   const roleOf = (item: Instrument): Role => {
-    const role = roles[item.id] ?? guessRole(item.name);
+    // What the person chose; else what the object was judged to suit when it was made; else a guess from its name.
+    const role = roles[item.id] ?? item.design?.role ?? guessRole(item.name);
     return role === "bass" ? "melody" : role;
   };
   // The one melody instrument playing the harmony instead of the tune, if any.
   const [harmonyId, setHarmonyId] = useState<string | null>(null);
   const activeTrack = tracks.find((track) => track.id === activeTrackId) ?? tracks[0];
-  const pickForRole = (role: Role) =>
-    role === "rhythm" && activeTrack?.rhythmPreset
+  // A rhythm preset picked in the panel belongs to one instrument on one track, not to the band:
+  // two rhythm instruments can play different grooves. Without one, an instrument plays the
+  // track's rhythm (the beat a searched song came with, or the song's own).
+  const [presets, setPresets] = useState<Record<string, string>>({});
+  const presetOf = (id: string) => presets[`${activeTrack?.id}:${id}`] ?? "";
+  const pickForRole = (role: Role, id?: string) =>
+    role === "rhythm" && id && presetOf(id)
+      ? `beat:${presetOf(id)}` as Pick
+      : role === "rhythm" && activeTrack?.rhythmPreset
       ? `beat:${activeTrack.rhythmPreset}` as Pick
       : activeTrack?.pick;
   const setTrackBpm = (next: number) => {
     setBpm(next);
     setTracks((all) => all.map((track) => track.id === activeTrackId ? { ...track, bpm: next } : track));
   };
-  const setTrackRhythm = (preset: string) => {
+  /** Give the instrument in the middle a groove of its own. The band's tempo follows the groove, as before. */
+  const setHeroRhythm = (preset: string) => {
+    const id = heroIdRef.current;
+    if (!id) return;
     const beat = BEATS.find((item) => item.id === preset);
-    setTracks((all) => all.map((track) => track.id === activeTrackId
-      ? { ...track, rhythmPreset: preset, ...(beat ? { bpm: beat.bpm } : {}) }
-      : track));
-    if (beat) setBpm(beat.bpm);
+    setPresets((all) => ({ ...all, [`${activeTrackId}:${id}`]: preset }));
+    if (beat) {
+      setTracks((all) => all.map((track) => (track.id === activeTrackId ? { ...track, bpm: beat.bpm } : track)));
+      setBpm(beat.bpm);
+    }
   };
 
   // Playback. Audio may only start after a tap, so the player is made on the first Play.
@@ -275,6 +292,20 @@ export default function Studio() {
   const tune = hummed ?? activeTrack?.melody;
   // The key the track is in: the song's own, or the one its tune is in. Every harmony uses it.
   const trackKey = activeTrack?.key ?? (tune?.notes.length ? findKey(tune.notes) : null);
+  /**
+   * The key a new take on this instrument must be in. A melody already in the track decides it
+   * for every other instrument: the song's own key, another instrument's hummed tune, or the
+   * song's melody. Null when this take is the first melody, and so free to set the key itself.
+   */
+  const keyForTake = (id: string): Key | null => {
+    if (activeTrack?.key) return activeTrack.key;
+    const others = items
+      .filter((item) => item.id !== id && roleOf(item) === "melody")
+      .map((item) => ownTake(item.id, "melody"))
+      .find((t) => t?.notes.length);
+    const melody = others ?? activeTrack?.melody ?? resolvePick(pickForRole("melody"), "melody");
+    return melody.notes.length ? findKey(melody.notes) : null;
+  };
   const partFor = (id: string, role: Role): { track: Track; source: "take" | "harmony" | "song" } => {
     // Harmony on: this instrument's own melody, note for note, each note turned into a chord in the
     // track's key (or the key of this melody when the track has none).
@@ -285,7 +316,7 @@ export default function Studio() {
     const own = ownTake(id, role);
     if (own) return { track: own, source: "take" };
     if (role === "melody" && activeTrack?.melody) return { track: activeTrack.melody, source: "song" };
-    return { track: resolvePick(pickForRole(role), role), source: "song" };
+    return { track: resolvePick(pickForRole(role, id), role), source: "song" };
   };
   const parts = items.map((item) => {
     const role = roleOf(item);
@@ -293,10 +324,14 @@ export default function Studio() {
       id: item.id,
       role,
       track: partFor(item.id, role).track,
-      muted: !!muted[item.id] || recordingId === item.id,
+      muted:
+        !!muted[item.id] ||
+        recordingId === item.id ||
+        (recordingId !== null && recordingKind === "hum" && role !== "rhythm") ||
+        (recordingId !== null && recordingKind === "beatbox" && role === "rhythm"),
       // The object's own sound, once it has loaded; the player's synth stands in until then.
-      sound: (r: Role, pitch: number, when: number, vel: number, length: number) =>
-        playables.current.get(item.id)?.playAt(r, pitch, when, vel, length) ?? false,
+      sound: (r: Role, pitch: number, when: number, vel: number, length: number, spot?: number) =>
+        playables.current.get(item.id)?.playAt(r, pitch, when, vel, length, spot) ?? false,
     };
   });
   // The click is always on while a take is being recorded, so there is a beat to sing to.
@@ -326,9 +361,10 @@ export default function Studio() {
   const playables = useRef(new Map<string, Playable>());
 
   /** A note just sounded in playback: light the matching part of that instrument's drawing. */
-  const showNote = useCallback((id: string, role: Role, pitch: number) => {
+  const showNote = useCallback((id: string, role: Role, pitch: number, spot?: number) => {
     const made = playables.current.get(id);
     if (!made) return;
+    if (spot !== undefined) return made.showSpot(spot);
     const key = made.keyFor(role, pitch);
     if (key) made.show(key);
   }, []);
@@ -345,7 +381,11 @@ export default function Studio() {
       if ("problem" in built || !el.isConnected) return;
       built.instrument.listen(el, undefined, () => heroIdRef.current === id);
       playables.current.set(id, built.instrument);
-      if (built.design.samples) for (const v of built.design.voices) void built.instrument.loadSound(v.part);
+      if (built.design.samples) {
+        for (const v of built.design.voices) void built.instrument.loadSound(v.part);
+        // And a knock for each material the rest of the object is made of.
+        void built.instrument.loadTaps();
+      }
     },
     [getEngine],
   );
@@ -422,6 +462,9 @@ export default function Studio() {
     const key = takeKey(item.id, role);
     const tempo = bpm;
     const bands = playables.current.get(item.id)?.sounds ?? 3;
+    // The key a hummed tune is locked to: the one a melody already in this track sets, or else
+    // the key the hum itself turns out to be in.
+    const lock = role === "rhythm" ? null : keyForTake(item.id);
     setPlaying(false);
     setTakeProblem("");
     const sound = getEngine();
@@ -432,10 +475,11 @@ export default function Studio() {
     }
     let stream: MediaStream;
     try {
-      // Noise suppression would treat a steady hum as noise and remove it. Echo cancellation
-      // stays on: the band plays while the voice is recorded, and it keeps the band out of the take.
+      // Noise suppression would treat a steady hum as noise and remove it, and echo cancellation
+      // cuts holes in a voice that sounds at the same time as the speakers. The band keeps
+      // itself out of the take another way: see `recordingKind`.
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true },
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
       });
     } catch {
       setTakeProblem("The microphone is blocked. Allow it in the browser and try again.");
@@ -444,6 +488,11 @@ export default function Studio() {
     const recorder = new MediaRecorder(stream);
     const chunks: Blob[] = [];
     recorder.ondataavailable = (e) => chunks.push(e.data);
+    // When the recording began, on the audio clock: where the band's beat one falls in it follows from this.
+    let recordedFrom = 0;
+    recorder.onstart = () => {
+      recordedFrom = sound.ctx.currentTime;
+    };
     // A live ear, only to show that something is being heard and to notice when it stops.
     const source = sound.ctx.createMediaStreamSource(stream);
     const ear = sound.ctx.createAnalyser();
@@ -490,6 +539,7 @@ export default function Studio() {
           startedAt = now;
           player.current ??= new Player(sound);
           player.current.onNote = showNote;
+          setRecordingKind(role === "rhythm" ? "beatbox" : "hum");
           setRecordingId(item.id);
           setPlaying(true);
         }
@@ -514,10 +564,18 @@ export default function Studio() {
       try {
         const audio = await sound.ctx.decodeAudioData(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer());
         const samples = audio.getChannelData(0);
+        // The singer keeps time with the band, which came in just after their first sound. So
+        // beat one is where the band's was (heard a moment later, through the speakers), not
+        // where the first note happened to start.
+        const band = player.current?.beatOne ?? 0;
+        const beatOne = startedAt && recordedFrom && band > recordedFrom ? band - recordedFrom + (sound.ctx.outputLatency || 0) : true;
         track =
           role === "rhythm"
-            ? beatboxToTrack(samples, audio.sampleRate, tempo, bands, true)
-            : humToTrack(samples, audio.sampleRate, tempo, role, true);
+            ? beatboxToTrack(samples, audio.sampleRate, tempo, bands, beatOne)
+            : humToTrack(samples, audio.sampleRate, tempo, role, beatOne);
+        // A melody already in the track set its key: the hum is brought into it. The first
+        // melody is left as it was heard (already tidied to its own key when written down).
+        if (track && lock) track = fitToKey(track, lock);
       } catch {
         track = null;
       }
@@ -545,6 +603,115 @@ export default function Studio() {
   };
   useEffect(() => () => stopTake.current?.(), []);
 
+  /**
+   * Record a part by playing the instrument in the middle itself: clicking its parts, or the
+   * keys shown on them. Pressing stops the band and waits. The first hit is beat one: the band
+   * comes in with the click, and everything played over the next four bars is written down,
+   * each hit on the spot that was struck. Then the band starts again with the new part in it.
+   */
+  const playIn = () => {
+    if (stopTake.current) {
+      stopTake.current();
+      return;
+    }
+    const item = heroItem;
+    const made = item && playables.current.get(item.id);
+    if (!item || !made) {
+      setTakeProblem("This instrument is still being made. Try again in a moment.");
+      return;
+    }
+    const role = roleOf(item);
+    const key = takeKey(item.id, role);
+    const tempo = bpm;
+    const sound = getEngine();
+    sound.wake();
+    setPlaying(false);
+    setTakeProblem("");
+    const loop = (LOOP_BEATS * 60) / tempo;
+    const began = sound.ctx.currentTime;
+    let startedAt = 0;
+    const hits: { at: number; spot: number }[] = [];
+    made.onPlayed = (spot) => {
+      if (spot < 0) return;
+      const now = sound.ctx.currentTime;
+      if (!startedAt) {
+        startedAt = now;
+        player.current ??= new Player(sound);
+        player.current.onNote = showNote;
+        setRecordingKind("tap");
+        setRecordingId(item.id);
+        setPlaying(true);
+      }
+      hits.push({ at: now, spot });
+    };
+    const finish = (cancel = false) => {
+      clearInterval(watch);
+      stopTake.current = null;
+      made.onPlayed = undefined;
+      setRecordingId(null);
+      setTake({ phase: "idle", seconds: 0, hearing: "" });
+      if (cancel) return;
+      if (hits.length === 0) {
+        setTakeProblem("Nothing was played. Click the parts of the drawing, or use the keys shown on them.");
+        return;
+      }
+      // Hits are timed against the band's beat one. The first hit, which set the band off, came
+      // just before it and lands on beat one. Unlike a voice, nothing is added for the time
+      // sound takes to leave the speakers: the click and the sound of each hit are both late by
+      // the same amount, and a player lines the two up by ear.
+      const band = player.current?.beatOne ?? 0;
+      const beatOne = Math.abs(band - startedAt) < 0.6 ? band : startedAt;
+      // Quantised: every hit is moved onto the nearest eighth note, so a part played a little
+      // unevenly comes back tight. Nobody taps exactly on the click, and sound takes a moment
+      // to get out of the speakers and back from the keys: if the hits as a whole run early or
+      // late, that lean is measured and taken out first, so they snap to the beats that were meant.
+      const grid = 0.5;
+      const raw = hits.map((hit) => ((hit.at - beatOne) * tempo) / 60);
+      let x = 0;
+      let y = 0;
+      for (const b of raw.slice(1)) {
+        const turn = ((b / grid) % 1) * 2 * Math.PI;
+        x += Math.cos(turn);
+        y += Math.sin(turn);
+      }
+      const lean = raw.length > 3 ? Math.max(-0.4, Math.min(0.4, Math.atan2(y, x) / (2 * Math.PI))) * grid : 0;
+      const notes: Track["notes"] = [];
+      const taken = new Set<string>();
+      for (const [i, hit] of hits.entries()) {
+        const beat = Math.max(0, Math.round((raw[i] - lean) / grid) * grid);
+        const info = made.spotInfo(hit.spot);
+        if (beat >= LOOP_BEATS || !info || taken.has(`${beat}:${hit.spot}`)) continue;
+        taken.add(`${beat}:${hit.spot}`);
+        // In the track a rhythm hit shows as a low, middle or high drum; a tune note as its note.
+        const pitch = role === "rhythm" ? ({ low: 0, mid: 1, high: 2 } as const)[info.register] : info.midi;
+        notes.push({ beat, len: 0.25, pitch, spot: hit.spot });
+      }
+      notes.sort((a, b) => a.beat - b.beat);
+      if (role !== "rhythm") {
+        // A tune note lasts until the next one, within reason.
+        notes.forEach((n, i) => {
+          const next = notes.find((m, j) => j > i && m.beat > n.beat);
+          n.len = Math.max(grid, Math.min(2, (next?.beat ?? LOOP_BEATS) - n.beat));
+        });
+      }
+      const track: Track = { kind: role === "rhythm" ? "drums" : "melody", notes };
+      setTakes((all) => ({ ...all, [key]: [...(all[key] ?? []), track] }));
+      // The band starts again from the top straight away, with the new part in it.
+      setRound((n) => n + 1);
+      setPlaying(true);
+    };
+    const watch = setInterval(() => {
+      const now = sound.ctx.currentTime;
+      const bar = startedAt ? Math.min(LOOP_BARS, Math.floor(((now - startedAt) / loop) * LOOP_BARS) + 1) : 0;
+      setTake({ phase: "recording", seconds: Math.floor(now - began), hearing: "", bar, by: "hand" });
+      // Done when the four bars are over, or when nothing has been played for a good while.
+      if (startedAt && now - startedAt >= loop) finish();
+      else if (!startedAt && now - began > 20) finish(true);
+    }, 80);
+    stopTake.current = () => finish(false);
+    setTake({ phase: "recording", seconds: 0, hearing: "", by: "hand" });
+  };
+
   const undoTake = () => {
     if (!heroItem) return;
     const key = takeKey(heroItem.id, roleOf(heroItem));
@@ -565,6 +732,26 @@ export default function Studio() {
     const id = newId();
     setTracks((all) => [...all, { id, name: `Track ${all.length + 1}`, pick: null, bpm, rhythmPreset: "" }]);
     setActiveTrackId(id);
+    trackPicker.current?.close();
+  };
+  /** A ready-made track: a well-known piece whose notes come from its written score. */
+  const addPiece = (piece: Piece) => {
+    const id = newId();
+    setTracks((all) => [
+      ...all,
+      {
+        id,
+        name: piece.name,
+        pick: null,
+        bpm: piece.bpm,
+        rhythmPreset: piece.beat,
+        melody: piece.melody,
+        key: keyFromName(piece.key) ?? undefined,
+        sources: [{ title: `${piece.name}, score on Wikipedia`, url: piece.source }],
+      },
+    ]);
+    setActiveTrackId(id);
+    setBpm(piece.bpm);
     trackPicker.current?.close();
   };
   /** Look a song up on the web and make a band track of it: its melody, a beat that suits it, its tempo. */
@@ -747,12 +934,13 @@ export default function Studio() {
                   take={take}
                   takeProblem={takeProblem}
                   onRecord={recordTake}
+                  onPlayIn={playIn}
                   onUndo={ownTake(heroItem.id, role) ? undoTake : undefined}
                   onClear={part.track.notes.length ? clearTrack : undefined}
                   position={position}
                   onRole={(next) => setRoles((all) => ({ ...all, [heroItem.id]: next }))}
-                  rhythmPreset={activeTrack?.rhythmPreset ?? ""}
-                  onRhythmPreset={setTrackRhythm}
+                  rhythmPreset={presetOf(heroItem.id)}
+                  onRhythmPreset={setHeroRhythm}
                   harmony={harmonyId === heroItem.id}
                   onHarmony={() => setHarmonyId((on) => (on === heroItem.id ? null : heroItem.id))}
                 />
@@ -789,6 +977,18 @@ export default function Studio() {
             <button type="submit" disabled={songState.busy || !songQuery.trim()} className="pill hover:bg-sunburst">{songState.busy ? "Searching" : "Search"}</button>
             <button type="button" onClick={addBlankTrack} className="pill hover:bg-mint-pop">Blank track</button>
             <button type="button" onClick={() => trackPicker.current?.close()} className="min-h-6 px-1 text-caption font-bold underline decoration-1 underline-offset-4 hover:decoration-2">Cancel</button>
+          </div>
+          <div className="flex flex-col gap-2 border-t border-carbon pt-4">
+            <h3 className="text-caption font-bold">Or start from one of these, note for note from the score</h3>
+            <ul className="flex flex-wrap gap-1.5">
+              {PIECES.map((piece) => (
+                <li key={piece.id}>
+                  <button type="button" onClick={() => addPiece(piece)} title={`${piece.by} · ${piece.key} · ${piece.bpm} BPM`} className="pill hover:bg-lavender">
+                    {piece.name}
+                  </button>
+                </li>
+              ))}
+            </ul>
           </div>
         </form>
       </dialog>

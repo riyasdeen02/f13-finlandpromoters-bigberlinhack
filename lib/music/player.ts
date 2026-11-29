@@ -14,7 +14,7 @@ export interface Part {
    * Plays a note with the object's own sound at an exact time. Returns false when that sound
    * is not ready, and the synth below stands in.
    */
-  sound?: (role: Role, pitch: number, when: number, vel: number, length: number) => boolean;
+  sound?: (role: Role, pitch: number, when: number, vel: number, length: number, spot?: number) => boolean;
 }
 
 const TICK_MS = 25;
@@ -34,7 +34,7 @@ export class Player {
   private metronome = true;
   private timer: ReturnType<typeof setInterval> | null = null;
   /** Called at the moment each note is heard (not when it is scheduled). */
-  onNote?: (id: string, role: Role, pitch: number) => void;
+  onNote?: (id: string, role: Role, pitch: number, spot?: number) => void;
   /** Audio time of beat 0. */
   private zero = 0;
   /** Everything before this beat is scheduled. */
@@ -58,6 +58,11 @@ export class Player {
 
   get playing() {
     return this.timer !== null;
+  }
+
+  /** When beat one of the loop was, on the audio clock. */
+  get beatOne() {
+    return this.zero;
   }
 
   private get spb() {
@@ -121,9 +126,9 @@ export class Player {
           const length = note.len * this.spb;
           if (id && this.onNote) {
             const report = this.onNote;
-            setTimeout(() => report(id, role, note.pitch), Math.max(0, (when - this.ctx.currentTime) * 1000));
+            setTimeout(() => report(id, role, note.pitch, note.spot), Math.max(0, (when - this.ctx.currentTime) * 1000));
           }
-          if (sound?.(role, note.pitch, when, note.vel ?? 1, length)) continue;
+          if (sound?.(role, note.pitch, when, note.vel ?? 1, length, note.spot)) continue;
           if (role === "rhythm") this.drum(note.pitch, when, note.vel ?? 1);
           else if (role === "bass") this.bass(note.pitch, when, length);
           else this.pluck(note.pitch, when, length);

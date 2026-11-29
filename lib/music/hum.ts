@@ -86,6 +86,8 @@ interface Heard {
   pitch: number;
   /** How loud the note was at its loudest. */
   level: number;
+  /** Why the note ended: the voice stopped, it was sung again, or the pitch moved on. */
+  cut?: "silence" | "again" | "pitch";
 }
 
 /** One sung note: when it starts and ends, in seconds from the start of the recording, and its pitch. */
@@ -170,11 +172,11 @@ function listen(samples: Float32Array, sampleRate: number): (Heard & { midi: num
   let dipAt = -1;
   let silent = 0;
   let moved: number[] = [];
-  const close = (end: number) => {
+  const close = (end: number, cut: Heard["cut"] = "silence") => {
     // A real sung note lasts at least an eighth of a second; anything shorter is a click or a breath.
     if (start >= 0 && end - start >= 13 && run.length >= 9) {
       const core = run.slice(Math.floor(run.length * 0.25), Math.ceil(run.length * 0.85));
-      heard.push({ start, end, pitch: median(core.length ? core : run), level: peak });
+      heard.push({ start, end, pitch: median(core.length ? core : run), level: peak, cut });
     }
     start = -1;
     run = [];
@@ -201,7 +203,7 @@ function listen(samples: Float32Array, sampleRate: number): (Heard & { midi: num
     if (loud[f] < peak * 0.4) dipAt = f;
     else if (dipAt > 0 && loud[f] > peak * 0.7 && dipAt - start >= 8) {
       const from = dipAt;
-      close(from);
+      close(from, "again");
       start = from;
       run = [p];
       peak = loud[f];
@@ -211,10 +213,15 @@ function listen(samples: Float32Array, sampleRate: number): (Heard & { midi: num
     const here = median(run);
     if (Math.abs(p - here) > 0.6) {
       moved.push(p);
-      if (moved.length >= 4) {
-        const keep = moved;
+      // A new note is a pitch that has settled somewhere else. A voice sliding between notes,
+      // or wavering around one (vibrato), has moved but not settled: wait until it holds still
+      // for a moment, or has plainly been away too long to be a waver.
+      const recent = moved.slice(-6);
+      const settled = moved.length >= 6 && Math.max(...recent) - Math.min(...recent) < 0.9;
+      if (settled || moved.length >= 24) {
+        const keep = settled ? recent : moved;
         const from = f - keep.length + 1;
-        close(from);
+        close(from, "pitch");
         start = from;
         run = [...keep];
         peak = loud[f];
@@ -247,7 +254,31 @@ function listen(samples: Float32Array, sampleRate: number): (Heard & { midi: num
     y += Math.sin(off) * weight;
   }
   const tuning = Math.atan2(y, x) / (2 * Math.PI);
-  return heard.map((n) => ({ ...n, midi: Math.round(n.pitch - tuning) }));
+  const notes = heard.map((n) => ({ ...n, midi: Math.round(n.pitch - tuning) }));
+
+  // A waver in the voice can still cut one held note in two or three. Where the pitch was the
+  // only reason for a cut and the pieces come out as the same note (or as the note, a brief
+  // neighbour, and the note again), they were one note all along.
+  const out: typeof notes = [];
+  for (let i = 0; i < notes.length; i++) {
+    const n = notes[i];
+    const last = out[out.length - 1];
+    const next = notes[i + 1];
+    if (last && last.cut === "pitch" && n.start - last.end <= 2) {
+      if (n.midi === last.midi) {
+        last.end = n.end;
+        last.cut = n.cut;
+        continue;
+      }
+      const brief = n.end - n.start < 16 && Math.abs(n.midi - last.midi) <= 2;
+      if (brief && n.cut === "pitch" && next && next.midi === last.midi && next.start - n.end <= 2) {
+        last.end = n.end;
+        continue;
+      }
+    }
+    out.push({ ...n });
+  }
+  return out;
 }
 
 /** Step 5: estimate the beat from the gaps between note starts and snap lengths to it. */

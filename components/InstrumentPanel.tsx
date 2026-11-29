@@ -3,12 +3,6 @@
 import { BEATS, LOOP_BARS, ROLES, type Role, type Track } from "@/lib/music/library";
 import { TrackLane } from "./TrackLane";
 
-const PROMPT: Record<Role, string> = {
-  rhythm: "Press, then beatbox four bars. The band joins in when you start.",
-  melody: "Press, then hum four bars. The band joins in when you start.",
-  bass: "Press, then hum four bars. The band joins in when you start.",
-};
-
 /** Each role, when picked, wears its own sticker colour. */
 const TONE: Record<Role, string> = {
   rhythm: "aria-pressed:bg-ember",
@@ -44,6 +38,8 @@ export interface TakeState {
   hearing: string;
   /** Which of the four bars is being recorded, from 1; 0 or absent while waiting for the first sound. */
   bar?: number;
+  /** How the take is being made: by voice, or by playing the drawing (clicks and keys). */
+  by?: "voice" | "hand";
 }
 
 /**
@@ -56,29 +52,39 @@ function Take({
   take,
   problem,
   onRecord,
+  onPlayIn,
   onUndo,
   onClear,
 }: {
   role: Role;
   take: TakeState;
   problem: string;
+  /** Record by voice: a hummed tune. */
   onRecord: () => void;
+  /** Record by playing the drawing itself: clicking its parts, or the keys shown on them. */
+  onPlayIn: () => void;
   onUndo?: () => void;
   onClear?: () => void;
 }) {
   const busy = take.phase !== "idle";
+  // A rhythm is played in by hand, on the object's own parts. A tune can be hummed or played in.
   return (
     <div className="flex flex-wrap items-center gap-3">
       <button
         type="button"
         aria-pressed={busy}
         disabled={take.phase === "working"}
-        onClick={onRecord}
+        onClick={busy && take.by === "hand" ? onPlayIn : role === "rhythm" ? onPlayIn : onRecord}
         className="pill"
       >
         <span aria-hidden="true" className={`size-2.5 rounded-full bg-ember ${busy ? "animate-pulse" : ""}`} />
-        {take.phase === "working" ? "Working" : busy ? "Stop" : role === "rhythm" ? "Beatbox" : "Hum"}
+        {take.phase === "working" ? "Working" : busy ? "Stop" : role === "rhythm" ? "Record" : "Hum"}
       </button>
+      {role !== "rhythm" && !busy && (
+        <button type="button" onClick={onPlayIn} className="pill">
+          Play it in
+        </button>
+      )}
       {onUndo && !busy && (
         <button type="button" onClick={onUndo} className="min-h-6 px-1 text-caption font-bold underline decoration-1 underline-offset-4 hover:decoration-2">
           Undo
@@ -94,12 +100,14 @@ function Take({
           <span className="font-bold tabular-nums">
             {take.bar
               ? `Recording bar ${take.bar} of ${LOOP_BARS}.${take.hearing ? ` Hearing ${take.hearing}.` : ""}`
-              : "Listening. Start when you are ready."}
+              : take.by === "hand"
+                ? "Click the parts of the drawing or use the keys. It starts with your first hit."
+                : "Listening. Start when you are ready."}
           </span>
         ) : take.phase === "working" ? (
           "Writing down what it heard."
         ) : (
-          problem || PROMPT[role]
+          problem
         )}
       </span>
     </div>
@@ -121,6 +129,7 @@ export function InstrumentPanel({
   take,
   takeProblem,
   onRecord,
+  onPlayIn,
   onUndo,
   onClear,
   harmony,
@@ -135,6 +144,7 @@ export function InstrumentPanel({
   take: TakeState;
   takeProblem: string;
   onRecord: () => void;
+  onPlayIn: () => void;
   /** Present when there is a take to go back from. */
   onUndo?: () => void;
   /** Present when the track has notes to clear. */
@@ -165,7 +175,7 @@ export function InstrumentPanel({
       {/* The track, with what writes into it right above: this instrument's own take, or the band's song. */}
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <Take key={role} role={role} take={take} problem={takeProblem} onRecord={onRecord} onUndo={onUndo} onClear={onClear} />
+          <Take key={role} role={role} take={take} problem={takeProblem} onRecord={onRecord} onPlayIn={onPlayIn} onUndo={onUndo} onClear={onClear} />
           {role === "melody" && (
             <button
               type="button"
@@ -174,7 +184,7 @@ export function InstrumentPanel({
               aria-checked={harmony}
               onClick={onHarmony}
               title="Play several notes together for every note you sang, so it sounds fuller"
-              className="group flex min-h-9 cursor-pointer items-center gap-2 text-caption font-bold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-carbon"
+              className="group ml-auto flex min-h-9 shrink-0 cursor-pointer items-center gap-2 text-caption font-bold focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-carbon"
             >
               {/* One note on the left (off), a tight stack of notes on the right (on): the lit one is what plays. */}
               <svg viewBox="0 0 12 16" aria-hidden className={`h-4 w-3 overflow-visible transition-opacity ${harmony ? "opacity-30" : ""}`}>
@@ -193,18 +203,15 @@ export function InstrumentPanel({
             </button>
           )}
           {role === "rhythm" && (
-            <label className="flex items-center gap-2 text-caption font-bold">
-              Rhythm preset
-              <select
-                aria-label="Rhythm preset"
-                value={rhythmPreset}
-                onChange={(event) => onRhythmPreset(event.target.value)}
-                className="field min-h-9 max-w-44 cursor-pointer px-3 py-1.5 text-sm font-bold"
-              >
-                <option value="">Song rhythm</option>
-                {BEATS.map((beat) => <option key={beat.id} value={beat.id}>{beat.name} · {beat.bpm} BPM</option>)}
-              </select>
-            </label>
+            <select
+              aria-label="Rhythm preset"
+              value={rhythmPreset}
+              onChange={(event) => onRhythmPreset(event.target.value)}
+              className="field ml-auto min-h-9 max-w-44 shrink-0 cursor-pointer px-3 py-1.5 text-sm font-bold"
+            >
+              <option value="">Song rhythm</option>
+              {BEATS.map((beat) => <option key={beat.id} value={beat.id}>{beat.name} · {beat.bpm} BPM</option>)}
+            </select>
           )}
         </div>
         <TrackLane track={track} position={position} />

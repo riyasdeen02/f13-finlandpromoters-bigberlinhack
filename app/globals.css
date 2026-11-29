@@ -243,6 +243,10 @@ body::before {
 .stage g[data-key] {
   cursor: pointer;
 }
+/* The rest of an everyday object can be knocked on: it sounds like what it is made of. */
+[data-hero] .stage g[data-tap] {
+  cursor: pointer;
+}
 .stage g[data-key] path {
   /* Thin parts such as strings get a wider invisible area to hit. */
   pointer-events: all;

@@ -2,7 +2,7 @@ import "server-only";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { draw } from "@/lib/espresso/server";
-import { countParts, designFor, type Designed } from "@/lib/music/design.server";
+import { countParts, designFor, materialsFor, roleFor, type Designed } from "@/lib/music/design.server";
 import type { Design } from "@/lib/music/types";
 import { cacheRead, cacheWrite, hashOf } from "@/lib/server-cache";
 import { soundsAvailable } from "@/lib/sound/server";
@@ -80,7 +80,23 @@ async function photoFor(name: string, svg: string): Promise<string | undefined> 
   return drawn.photo.dataUrl;
 }
 
+/**
+ * An instrument, with what it suits best in the band (carrying the tune, or keeping the beat)
+ * and what the rest of it is made of, so every part of it sounds when struck.
+ */
 export async function makeInstrument(name: string, image?: string): Promise<Made> {
+  const made = await build(name, image);
+  if (made.design.voices.length === 0) return made;
+  const object = name || "the object in the photo";
+  const parts = countParts(made.svg);
+  const [role, { taps, voices }] = await Promise.all([
+    roleFor(object, made.design, parts),
+    materialsFor(object, made.design, parts),
+  ]);
+  return { ...made, design: { ...made.design, voices, role, taps } };
+}
+
+async function build(name: string, image?: string): Promise<Made> {
   const samples = soundsAvailable();
   const key = `${hashOf(["v4", name.toLowerCase(), image ?? ""])}.json`;
 
