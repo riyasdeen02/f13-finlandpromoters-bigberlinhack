@@ -193,7 +193,8 @@ export function Stage({
             </button>
             <button type="button" aria-label="Substitute" title="Substitute" onClick={() => onSubstitute(heroId)} className="pill size-9 !p-0">
               <svg viewBox="0 0 24 24" aria-hidden="true" className="size-5 fill-none stroke-current" strokeWidth={1.8} strokeLinecap="round" strokeLinejoin="round">
-                <path d="M4 8h13l-3.5-3.5M20 16H7l3.5 3.5" />
+                <path d="M4 20h4L19 9l-4-4L4 16z" />
+                <path d="M13.5 6.5l4 4" />
               </svg>
             </button>
             {canRestore?.[heroId] && onRestore && (
