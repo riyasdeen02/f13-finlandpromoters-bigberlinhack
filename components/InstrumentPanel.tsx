@@ -110,6 +110,8 @@ export function InstrumentPanel({
   takeProblem,
   onRecord,
   onUndo,
+  harmony,
+  onHarmony,
 }: {
   name: string;
   role: Role;
@@ -124,6 +126,9 @@ export function InstrumentPanel({
   onRole: (role: Role) => void;
   rhythmPreset: string;
   onRhythmPreset: (preset: string) => void;
+  /** This melody instrument plays the harmony instead of the tune (only one instrument does). */
+  harmony: boolean;
+  onHarmony: () => void;
 }) {
   return (
     <section aria-label={`${name || "Instrument"} track`} className="mx-auto mb-[max(12px,env(safe-area-inset-bottom))] flex w-full max-w-3xl shrink-0 flex-col gap-3 rounded-[30px] border border-carbon bg-paper-white p-3 sm:p-5">
@@ -143,6 +148,17 @@ export function InstrumentPanel({
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <Take key={role} role={role} take={take} problem={takeProblem} onRecord={onRecord} onUndo={onUndo} />
+          {role === "melody" && (
+            <button
+              type="button"
+              aria-pressed={harmony}
+              onClick={onHarmony}
+              title="Play a harmony in key with the band instead of the tune"
+              className="pill aria-pressed:bg-mint-pop aria-pressed:text-carbon"
+            >
+              Harmony
+            </button>
+          )}
           {role === "rhythm" && (
             <label className="flex items-center gap-2 text-caption font-bold">
               Rhythm preset
@@ -159,7 +175,7 @@ export function InstrumentPanel({
           )}
         </div>
         <TrackLane track={track} />
-        {source === "harmony" && <p className="text-caption">Written to fit the melody. Hum your own to replace it.</p>}
+        {source === "harmony" && <p className="text-caption">A harmony in key with the band. Turn Harmony off to play the tune.</p>}
       </div>
     </section>
   );

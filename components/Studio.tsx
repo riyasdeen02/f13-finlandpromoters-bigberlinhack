@@ -233,7 +233,13 @@ export default function Studio() {
     });
 
   const heroItem = items.find((i) => i.id === order[0]);
-  const roleOf = (item: Instrument) => roles[item.id] ?? guessRole(item.name);
+  // Instruments are Rhythm or Melody; a melody instrument can be switched to play the harmony.
+  const roleOf = (item: Instrument): Role => {
+    const role = roles[item.id] ?? guessRole(item.name);
+    return role === "bass" ? "melody" : role;
+  };
+  // The one melody instrument playing the harmony instead of the tune, if any.
+  const [harmonyId, setHarmonyId] = useState<string | null>(null);
   const activeTrack = tracks.find((track) => track.id === activeTrackId) ?? tracks[0];
   const pickForRole = (role: Role) =>
     role === "rhythm" && activeTrack?.rhythmPreset
@@ -262,9 +268,16 @@ export default function Studio() {
   const tune = hummed ?? activeTrack?.melody;
   const harmony = useMemo(() => (tune ? harmonise(tune) : null), [tune]);
   const partFor = (id: string, role: Role): { track: Track; source: "take" | "harmony" | "song" } => {
+    // The harmony instrument: in key with the band's tune, or with its own melody when there is none.
+    if (role === "melody" && harmonyId === id) {
+      const own = harmony ?? (() => {
+        const melody = ownTake(id, "melody") ?? activeTrack?.melody ?? resolvePick(pickForRole("melody"), "melody");
+        return melody.notes.length ? harmonise(melody) : null;
+      })();
+      if (own) return { track: own, source: "harmony" };
+    }
     const own = ownTake(id, role);
     if (own) return { track: own, source: "take" };
-    if (role === "bass" && harmony) return { track: harmony, source: "harmony" };
     if (role === "melody" && activeTrack?.melody) return { track: activeTrack.melody, source: "song" };
     return { track: resolvePick(pickForRole(role), role), source: "song" };
   };
@@ -272,7 +285,8 @@ export default function Studio() {
     const role = roleOf(item);
     return {
       id: item.id,
-      role,
+      // The harmony plays low, as the band's bass voice.
+      role: harmonyId === item.id && role === "melody" ? ("bass" as Role) : role,
       track: partFor(item.id, role).track,
       muted: !!muted[item.id],
       // The object's own sound, once it has loaded; the player's synth stands in until then.
@@ -679,6 +693,8 @@ export default function Studio() {
                   onRole={(next) => setRoles((all) => ({ ...all, [heroItem.id]: next }))}
                   rhythmPreset={activeTrack?.rhythmPreset ?? ""}
                   onRhythmPreset={setTrackRhythm}
+                  harmony={harmonyId === heroItem.id}
+                  onHarmony={() => setHarmonyId((on) => (on === heroItem.id ? null : heroItem.id))}
                 />
               );
             })()}
