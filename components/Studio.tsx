@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { DrawError, draw } from "@/lib/espresso/client";
-import { BEATS, type Pick, type Role, guessRole, resolvePick } from "@/lib/music/library";
+import { BEATS, SONGS, type Pick, type Role, guessRole, resolvePick } from "@/lib/music/library";
 import { buildInstrument } from "@/lib/music/build";
 import { Engine } from "@/lib/music/engine";
 import { Player } from "@/lib/music/player";
@@ -51,19 +51,35 @@ async function identify(picture: string): Promise<string> {
 let lastId = 0;
 const newId = () => `i${Date.now().toString(36)}${(lastId++).toString(36)}`;
 
+interface BandTrack {
+  id: string;
+  name: string;
+  pick: Pick | null;
+  bpm: number;
+  rhythmPreset: string;
+}
+
 export default function Studio() {
   const [name, setName] = useState("");
   const [items, setItems] = useState<Instrument[]>([]);
   // Slot order: the first id is the hero in the middle.
   const [order, setOrder] = useState<string[]>([]);
+  const heroId = order[0];
+  const heroIdRef = useRef<string | undefined>(heroId);
+  useLayoutEffect(() => {
+    heroIdRef.current = heroId;
+  }, [heroId]);
   // Each instrument's role in the band, when the person changed it from the guess.
   const [roles, setRoles] = useState<Record<string, Role>>({});
-  // Each instrument's song; it plays its role's part of it. One song can be given to the whole band.
-  const [picks, setPicks] = useState<Record<string, Pick | null>>({});
+  const [tracks, setTracks] = useState<BandTrack[]>([{ id: "track1", name: "Track 1", pick: null, bpm: 100, rhythmPreset: "" }]);
+  const [activeTrackId, setActiveTrackId] = useState("track1");
+  const [muted, setMuted] = useState<Record<string, boolean>>({});
   // The transport. Sound is synthesized until the objects' own sounds are wired in.
   const [playing, setPlaying] = useState(false);
   const [bpm, setBpm] = useState(100);
-  const [metronome, setMetronome] = useState(true);
+  const [metronome, setMetronome] = useState(false);
+  const [substituteId, setSubstituteId] = useState<string | null>(null);
+  const [previous, setPrevious] = useState<Record<string, { item: Instrument; role?: Role; muted: boolean }[]>>({});
   const file = useRef<HTMLInputElement>(null);
   const full = items.length >= MAX_INSTRUMENTS;
   const empty = items.length === 0;
@@ -95,11 +111,40 @@ export default function Studio() {
     setItems(seeded);
     setOrder(seeded.map((i) => i.id).reverse());
     const song = new URLSearchParams(location.search).get("song");
-    if (song) setPicks(Object.fromEntries(seeded.map((i) => [i.id, `song:${song}` as Pick])));
+    if (song) {
+      const picked = SONGS.find((s) => s.id === song);
+      setTracks([{ id: "track1", name: picked?.name ?? "Track 1", pick: `song:${song}` as Pick, bpm: 100, rhythmPreset: "" }]);
+    }
   }, []);
 
   const update = (id: string, patch: Partial<Instrument>) =>
     setItems((list) => list.map((i) => (i.id === id ? { ...i, ...patch } : i)));
+
+  const substituteByName = (id: string, thing: string) => {
+    const item = items.find((i) => i.id === id);
+    if (!item) return;
+    setPrevious((all) => ({
+      ...all,
+      [id]: [...(all[id] ?? []), { item, role: roles[id], muted: !!muted[id] }],
+    }));
+    void drawInto(id, thing);
+  };
+
+  const restorePrevious = (id: string) => {
+    const stack = previous[id];
+    const item = items.find((i) => i.id === id);
+    const old = stack?.at(-1);
+    if (!item || !old) return;
+    setItems((all) => all.map((i) => (i.id === id ? old.item : i)));
+    setPrevious((all) => ({ ...all, [id]: stack.slice(0, -1) }));
+    setRoles((all) => {
+      const next = { ...all };
+      if (old.role) next[id] = old.role;
+      else delete next[id];
+      return next;
+    });
+    setMuted((all) => ({ ...all, [id]: old.muted }));
+  };
 
   /** Put a new instrument on stage straight away; it becomes the hero while it is made. */
   const place = (item: Omit<Instrument, "id">) => {
@@ -132,9 +177,17 @@ export default function Studio() {
    * object. Gemini names it at the same time, for the heading and the role guess; if that fails
    * the drawing still comes.
    */
-  const addByPicture = async (picked: File | undefined) => {
-    if (!picked || full) return;
-    const id = place({ name: "", status: "drawing", snapshot: URL.createObjectURL(picked) });
+  const addByPicture = async (picked: File | undefined, replaceId?: string | null) => {
+    if (!picked || (!replaceId && full)) return;
+    const old = replaceId ? items.find((item) => item.id === replaceId) : undefined;
+    const id = replaceId ?? place({ name: "", status: "drawing", snapshot: URL.createObjectURL(picked) });
+    if (replaceId) {
+      if (old) setPrevious((all) => ({
+        ...all,
+        [id]: [...(all[id] ?? []), { item: old, role: roles[id], muted: !!muted[id] }],
+      }));
+      update(id, { name: "", status: "drawing", snapshot: URL.createObjectURL(picked) });
+    }
     let picture: string;
     try {
       picture = await shrinkPhoto(picked);
@@ -142,10 +195,8 @@ export default function Studio() {
       update(id, { status: "failed", problem: "That picture could not be read." });
       return;
     }
-    void identify(picture)
-      .then((thing) => update(id, { name: thing }))
-      .catch(() => update(id, { name: "your object" }));
-    await drawInto(id, "", picture);
+    const thing = await identify(picture).catch(() => "your object");
+    await drawInto(id, thing, picture);
   };
 
   /** Bring an instrument to the middle: it swaps places with the current hero, nothing else moves. */
@@ -160,13 +211,29 @@ export default function Studio() {
 
   const heroItem = items.find((i) => i.id === order[0]);
   const roleOf = (item: Instrument) => roles[item.id] ?? guessRole(item.name);
+  const activeTrack = tracks.find((track) => track.id === activeTrackId) ?? tracks[0];
+  const pickForRole = (role: Role) =>
+    role === "rhythm" && activeTrack?.rhythmPreset
+      ? `beat:${activeTrack.rhythmPreset}` as Pick
+      : activeTrack?.pick;
+  const setTrackBpm = (next: number) => {
+    setBpm(next);
+    setTracks((all) => all.map((track) => track.id === activeTrackId ? { ...track, bpm: next } : track));
+  };
+  const setTrackRhythm = (preset: string) => {
+    const beat = BEATS.find((item) => item.id === preset);
+    setTracks((all) => all.map((track) => track.id === activeTrackId
+      ? { ...track, rhythmPreset: preset, ...(beat ? { bpm: beat.bpm } : {}) }
+      : track));
+    if (beat) setBpm(beat.bpm);
+  };
 
   // Playback. Audio may only start after a tap, so the player is made on the first Play.
   const player = useRef<Player | null>(null);
   const position = useCallback(() => player.current?.position() ?? -1, []);
   const parts = items.map((item) => {
     const role = roleOf(item);
-    return { role, track: resolvePick(picks[item.id], role) };
+    return { role, track: resolvePick(pickForRole(role), role), muted: !!muted[item.id] };
   });
   useEffect(() => {
     player.current?.set(parts, bpm, metronome);
@@ -194,7 +261,7 @@ export default function Studio() {
       el.addEventListener("pointerdown", () => sound.wake());
       const built = await buildInstrument(sound, el, name);
       if ("problem" in built || !el.isConnected) return;
-      built.instrument.listen(el);
+      built.instrument.listen(el, undefined, () => heroIdRef.current === id);
       if (built.design.samples) for (const v of built.design.voices) void built.instrument.loadSound(v.part);
     },
     [],
@@ -202,8 +269,13 @@ export default function Studio() {
 
   // Spotlight-style add bar, opened from the add spot in the collage or Cmd/Ctrl+K.
   const spotlight = useRef<HTMLDialogElement>(null);
+  const trackPicker = useRef<HTMLDialogElement>(null);
   const openAdd = () => {
-    if (!full) spotlight.current?.showModal();
+    if (!full) {
+      setSubstituteId(null);
+      setName("");
+      spotlight.current?.showModal();
+    }
   };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -223,7 +295,7 @@ export default function Studio() {
         htmlFor={inDialog ? "thing-more" : "thing"}
         className={inDialog ? "text-subheading leading-none" : "text-[clamp(40px,9vw,64px)] leading-none tracking-[-0.02em]"}
       >
-        Add an instrument
+        {inDialog && substituteId ? "Substitute instrument" : "Add an instrument"}
       </label>
       <div>
         <form
@@ -231,7 +303,10 @@ export default function Studio() {
             e.preventDefault();
             const thing = name.trim();
             if (!thing) return;
-            addByName(thing);
+            if (inDialog && substituteId) {
+              substituteByName(substituteId, thing);
+              setSubstituteId(null);
+            } else addByName(thing);
             spotlight.current?.close();
           }}
           className={`flex w-full border-2 border-press-black ${inDialog ? "paper" : ""}`}
@@ -269,7 +344,10 @@ export default function Studio() {
           typed={name}
           taken={items.map((i) => i.name)}
           onPick={(thing) => {
-            addByName(thing);
+            if (inDialog && substituteId) {
+              substituteByName(substituteId, thing);
+              setSubstituteId(null);
+            } else addByName(thing);
             spotlight.current?.close();
           }}
           onBack={() => document.getElementById(inDialog ? "thing-more" : "thing")?.focus()}
@@ -296,52 +374,88 @@ export default function Studio() {
               void player.current.ctx.resume();
               setPlaying((p) => !p);
             }}
-            onBpm={setBpm}
+            onBpm={setTrackBpm}
             onMetronome={() => setMetronome((m) => !m)}
             position={position}
           />
-          <Stage items={items} order={order} onHero={toHero} onAdd={full ? undefined : openAdd} onDrawing={onDrawing} />
+          <Stage
+            items={items}
+            order={order}
+            onHero={toHero}
+            onAdd={full ? undefined : openAdd}
+            onDrawing={onDrawing}
+            muted={muted}
+            onMute={(id) => setMuted((all) => ({ ...all, [id]: !all[id] }))}
+            onSubstitute={(id) => {
+              setSubstituteId(id);
+              setName("");
+              spotlight.current?.showModal();
+            }}
+            canRestore={Object.fromEntries(Object.entries(previous).map(([id, stack]) => [id, stack.length > 0]))}
+            onRestore={restorePrevious}
+          />
+          <div className="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 overflow-x-auto py-2" role="tablist" aria-label="Band tracks">
+            {tracks.map((track) => (
+              <button
+                key={track.id}
+                type="button"
+                role="tab"
+                aria-selected={activeTrackId === track.id}
+                onClick={() => { setActiveTrackId(track.id); setBpm(track.bpm); }}
+                className={`shrink-0 border-2 border-press-black px-3 py-1 text-sm ${activeTrackId === track.id ? "bg-press-black text-paper-white" : "hover:bg-press-black hover:text-paper-white"}`}
+              >
+                {track.name}
+              </button>
+            ))}
+            <button type="button" onClick={() => trackPicker.current?.showModal()} className="shrink-0 border-2 border-press-black px-3 py-1 text-sm hover:bg-press-black hover:text-paper-white">
+              + Track
+            </button>
+          </div>
           {heroItem &&
             (() => {
               const role = roleOf(heroItem);
-              const pick = picks[heroItem.id] ?? null;
-              const isBeat = pick?.startsWith("beat:") ?? false;
-              // Who a pick suits: a beat goes to the rhythm instruments, a song to the rest
-              // (and to rhythm instruments without a beat of their own).
-              const suits = (i: Instrument) =>
-                isBeat ? roleOf(i) === "rhythm" : roleOf(i) !== "rhythm" || !picks[i.id]?.startsWith("beat:");
-              const others = items.filter((i) => i.id !== heroItem.id && suits(i));
               return (
                 <InstrumentPanel
                   key={heroItem.id}
                   name={heroItem.name}
                   role={role}
-                  track={resolvePick(pick, role)}
+                  track={resolvePick(pickForRole(role), role)}
                   onRole={(next) => setRoles((all) => ({ ...all, [heroItem.id]: next }))}
-                  pick={pick}
-                  onPick={(next) => {
-                    setPicks((all) => ({ ...all, [heroItem.id]: next }));
-                    // A genre brings its own tempo.
-                    const beat = BEATS.find((b) => `beat:${b.id}` === next);
-                    if (beat) setBpm(beat.bpm);
-                  }}
-                  onPickForAll={
-                    others.length
-                      ? () => setPicks((all) => ({ ...all, ...Object.fromEntries(others.map((i) => [i.id, pick])) }))
-                      : undefined
-                  }
-                  sharedWithAll={!!pick && others.every((i) => picks[i.id] === pick)}
+                  rhythmPreset={activeTrack?.rhythmPreset ?? ""}
+                  onRhythmPreset={setTrackRhythm}
                 />
               );
             })()}
         </>
       )}
 
+      <dialog ref={trackPicker} aria-label="Find a song" className="spotlight fixed top-1/2 left-1/2 m-0 w-[min(36rem,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 bg-paper-white p-4 text-press-black">
+        <form className="flex flex-col gap-4" onSubmit={(event) => event.preventDefault()}>
+          <h2 className="text-subheading leading-none">What song do you want?</h2>
+          <label htmlFor="song-search" className="sr-only">Search for a song</label>
+          <input
+            id="song-search"
+            type="search"
+            placeholder="Song title or artist"
+            className="w-full border-2 border-press-black bg-transparent px-3 py-2 text-xl outline-none placeholder:text-press-black/55 focus-visible:outline-2 focus-visible:outline-offset-2"
+          />
+          <p className="font-times text-caption">Song search is not connected yet.</p>
+          <div className="flex items-center gap-4">
+            <button type="submit" disabled className="border-2 border-press-black px-3 py-1 text-sm opacity-50">Search</button>
+            <button type="button" onClick={() => trackPicker.current?.close()} className="text-caption underline underline-offset-2">Cancel</button>
+          </div>
+        </form>
+      </dialog>
+
       <dialog
         ref={spotlight}
-        aria-label="Add an instrument"
+        aria-label={substituteId ? "Substitute instrument" : "Add an instrument"}
+        onCancel={() => setSubstituteId(null)}
         onClick={(e) => {
-          if (e.target === e.currentTarget) e.currentTarget.close(); // a click outside the bar
+          if (e.target === e.currentTarget) {
+            e.currentTarget.close();
+            setSubstituteId(null);
+          }
         }}
         className="spotlight fixed top-[22dvh] left-1/2 m-0 w-[min(36rem,calc(100vw-32px))] -translate-x-1/2 bg-transparent p-0 text-press-black"
       >
@@ -355,7 +469,8 @@ export default function Studio() {
         capture="environment"
         hidden
         onChange={(e) => {
-          void addByPicture(e.target.files?.[0]);
+          void addByPicture(e.target.files?.[0], substituteId);
+          setSubstituteId(null);
           e.target.value = ""; // the same picture can be picked again
         }}
       />

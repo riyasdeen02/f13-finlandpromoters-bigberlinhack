@@ -442,9 +442,23 @@ export class Instrument {
    * Play by pointer: press a part, hold it, or sweep across several.
    * `onUser` hears about every part the person plays.
    */
-  listen(svg: SVGSVGElement, onUser?: (key: Key) => void) {
+  listen(svg: SVGSVGElement, onUser?: (key: Key) => void, canPlay: () => boolean = () => true) {
     let active = false;
     let down: Key | null = null;
+    let hovered: SVGGElement | null = null;
+    const highlight = (event: PointerEvent) => {
+      const next = (event.target as Element).closest<SVGGElement>("g[data-key]");
+      if (next === hovered) return;
+      hovered?.classList.remove("hovered");
+      hovered = next;
+      hovered?.classList.add("hovered");
+    };
+    const clearHighlight = () => {
+      hovered?.classList.remove("hovered");
+      hovered = null;
+    };
+    svg.addEventListener("pointermove", highlight);
+    svg.addEventListener("pointerleave", clearHighlight);
     const go = (target: Element | null) => {
       const key = this.keyOf(target) ?? null;
       if (key === down) return;
@@ -461,11 +475,12 @@ export class Instrument {
       down = null;
     };
     svg.addEventListener("pointerdown", (e) => {
+      if (!canPlay()) return;
       active = true;
       go(e.target as Element);
     });
     svg.addEventListener("pointermove", (e) => {
-      if (active) go(document.elementFromPoint(e.clientX, e.clientY));
+      if (active && canPlay()) go(document.elementFromPoint(e.clientX, e.clientY));
     });
     svg.addEventListener("pointerup", end);
     svg.addEventListener("pointerleave", end);

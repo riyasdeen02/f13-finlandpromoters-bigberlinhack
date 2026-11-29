@@ -110,18 +110,32 @@ body {
 }
 
 /* Drawn instruments: parts that can be played react to being struck (as on main). */
+.stage g[data-part],
 .stage g[data-key] {
   cursor: pointer;
   transform-box: fill-box;
   transform-origin: center;
 }
+.stage g[data-part] path,
 .stage g[data-key] path {
   /* Thin parts such as strings get a wider invisible area to hit. */
   pointer-events: all;
   stroke-width: 10;
 }
-.stage g[data-key]:hover path {
-  fill: color-mix(in srgb, var(--color-tomo-red) 35%, white);
+.stage g[data-part]:hover path,
+.stage g[data-key]:hover path,
+.stage g[data-key].hovered path {
+  fill: color-mix(in srgb, var(--color-tomo-red) 45%, white) !important;
+  stroke: var(--color-tomo-red) !important;
+  stroke-width: 3;
+  vector-effect: non-scaling-stroke;
+}
+/* Side instruments rest on their photo, then reveal their playable drawing while hovered. */
+.instrument:not([data-hero]):hover .stage {
+  opacity: 1 !important;
+}
+.instrument:not([data-hero]):hover .photo-reference {
+  opacity: 0 !important;
 }
 /* A struck or held part: a red copy drawn above the drawing. */
 .stage .lit path {
@@ -172,8 +186,9 @@ body {
   to { transform: translateY(-9%); opacity: 0; }
 }
 /* Only the instrument in the middle plays; a tap on the others brings them to the middle. */
-.instrument:not([data-hero]) .stage {
-  pointer-events: none;
+.instrument[data-muted] .stage,
+.instrument[data-muted] .stage * {
+  pointer-events: none !important;
 }
 
 @media (prefers-reduced-motion: reduce) {

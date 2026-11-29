@@ -6,6 +6,7 @@ import { mtof } from "./notes";
 export interface Part {
   role: Role;
   track: Track;
+  muted?: boolean;
 }
 
 const TICK_MS = 25;
@@ -96,7 +97,8 @@ export class Player {
       for (let b = Math.ceil(from); b < until; b++) this.click(at(b), b % 4 === 0);
     }
 
-    for (const { role, track } of this.parts) {
+    for (const { role, track, muted } of this.parts) {
+      if (muted) continue;
       for (let rep = Math.floor(from / LOOP_BEATS); rep * LOOP_BEATS < until; rep++) {
         for (const note of track.notes) {
           const beat = rep * LOOP_BEATS + note.beat;

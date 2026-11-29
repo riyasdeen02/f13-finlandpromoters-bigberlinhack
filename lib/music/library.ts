@@ -26,8 +26,8 @@ export interface Track {
 export type Role = "rhythm" | "melody" | "bass";
 export const ROLES: { id: Role; label: string }[] = [
   { id: "rhythm", label: "Rhythm" },
+  { id: "bass", label: "Harmony" },
   { id: "melody", label: "Melody" },
-  { id: "bass", label: "Bass" },
 ];
 
 export interface Song {

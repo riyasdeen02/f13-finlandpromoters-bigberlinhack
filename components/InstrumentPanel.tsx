@@ -1,14 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { type Pick, ROLES, type Role, type Track } from "@/lib/music/library";
-import { SongPicker } from "./SongPicker";
+import { BEATS, ROLES, type Role, type Track } from "@/lib/music/library";
 import { TrackLane } from "./TrackLane";
 
 const PROMPT: Record<Role, string> = {
   rhythm: "Beatbox the beat over one loop.",
   melody: "Hum the tune over one loop.",
-  bass: "Hum the bass line over one loop. Low.",
+  bass: "Hum the harmony over one loop.",
 };
 
 /** A 2px-bordered label button; reverse type when on. */
@@ -62,37 +61,48 @@ export function InstrumentPanel({
   role,
   track,
   onRole,
-  pick,
-  onPick,
-  onPickForAll,
-  sharedWithAll,
+  rhythmPreset,
+  onRhythmPreset,
 }: {
   name: string;
   role: Role;
   track: Track;
   onRole: (role: Role) => void;
-  pick: Pick | null;
-  onPick: (pick: Pick | null) => void;
-  onPickForAll?: () => void;
-  sharedWithAll: boolean;
+  rhythmPreset: string;
+  onRhythmPreset: (preset: string) => void;
 }) {
   return (
     <section aria-label={`${name || "Instrument"} track`} className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-13 pt-13 pb-[max(13px,env(safe-area-inset-bottom))]">
       <div className="flex flex-wrap items-center justify-between gap-13">
         <h2 className="min-w-0 truncate text-subheading leading-none">{name || "…"}</h2>
-        <div role="group" aria-label="Role in the band" className="flex gap-6">
-          {ROLES.map((r) => (
-            <Chip key={r.id} on={role === r.id} onClick={() => onRole(r.id)}>
-              {r.label}
-            </Chip>
-          ))}
+        <div className="flex flex-wrap items-center gap-6">
+          <div role="group" aria-label="Role in the band" className="flex gap-6">
+            {ROLES.map((r) => (
+              <Chip key={r.id} on={role === r.id} onClick={() => onRole(r.id)}>
+                {r.label}
+              </Chip>
+            ))}
+          </div>
         </div>
       </div>
       {/* The track, with what writes into it right above: this instrument's own take, or the band's song. */}
       <div className="flex flex-col gap-6">
         <div className="flex flex-wrap items-center justify-between gap-x-13 gap-y-6">
           <Take key={role} role={role} />
-          <SongPicker role={role} pick={pick} onPick={onPick} onForAll={onPickForAll} shared={sharedWithAll} />
+          {role === "rhythm" && (
+            <label className="flex items-center gap-2 text-caption">
+              Rhythm preset
+              <select
+                aria-label="Rhythm preset"
+                value={rhythmPreset}
+                onChange={(event) => onRhythmPreset(event.target.value)}
+                className="max-w-40 border-2 border-press-black bg-paper-white px-2 py-1 text-sm"
+              >
+                <option value="">Song rhythm</option>
+                {BEATS.map((beat) => <option key={beat.id} value={beat.id}>{beat.name} · {beat.bpm} BPM</option>)}
+              </select>
+            </label>
+          )}
         </div>
         <TrackLane track={track} />
       </div>

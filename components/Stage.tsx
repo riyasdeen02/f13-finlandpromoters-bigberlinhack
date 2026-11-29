@@ -29,7 +29,7 @@ const STATUS_TEXT: Record<Instrument["status"], string> = {
  * The drawing as live SVG, like the main branch: its parts stay real elements that can be styled
  * and struck. The photo sits exactly over it, hidden, ready to fade in as the instrument plays.
  */
-function Drawing({ svg, photo, onPlayable }: { svg: string; photo?: string; onPlayable?: (el: SVGSVGElement) => void }) {
+function Drawing({ svg, photo, isHero, onPlayable }: { svg: string; photo?: string; isHero: boolean; onPlayable?: (el: SVGSVGElement) => void }) {
   const [view, setView] = useState("0 0 1 1");
   const playable = useRef(onPlayable);
   useEffect(() => {
@@ -41,10 +41,14 @@ function Drawing({ svg, photo, onPlayable }: { svg: string; photo?: string; onPl
   }, []);
   return (
     <div className="relative size-full">
-      <SvgView svg={svg} className="stage absolute inset-0 p-[5%] mix-blend-multiply" onReady={onReady} />
+      <SvgView
+        svg={svg}
+        className={`stage absolute inset-0 p-[5%] mix-blend-multiply transition-opacity ${photo && !isHero ? "opacity-0" : ""}`}
+        onReady={onReady}
+      />
       {photo && (
-        <svg viewBox={view} aria-hidden className="pointer-events-none absolute inset-0 size-full p-[5%]">
-          <image href={photo} width="100%" height="100%" preserveAspectRatio="none" style={{ opacity: 0 }} />
+        <svg viewBox={view} aria-hidden className="photo-reference pointer-events-none absolute inset-0 size-full p-[5%] transition-opacity">
+          <image href={photo} width="100%" height="100%" preserveAspectRatio="none" style={{ opacity: isHero ? 0 : 1 }} />
         </svg>
       )}
     </div>
@@ -52,8 +56,8 @@ function Drawing({ svg, photo, onPlayable }: { svg: string; photo?: string; onPl
 }
 
 /** What fills an instrument's square: the drawing, or a stand-in while it is made. */
-function Face({ item, onPlayable }: { item: Instrument; onPlayable?: (el: SVGSVGElement) => void }) {
-  if (item.svg) return <Drawing svg={item.svg} photo={item.photo} onPlayable={onPlayable} />;
+function Face({ item, isHero, onPlayable }: { item: Instrument; isHero: boolean; onPlayable?: (el: SVGSVGElement) => void }) {
+  if (item.svg) return <Drawing svg={item.svg} photo={item.photo} isHero={isHero} onPlayable={onPlayable} />;
   return (
     <div className="relative flex size-full items-center justify-center border border-press-black">
       {item.snapshot && (
@@ -80,6 +84,11 @@ export function Stage({
   onHero,
   onAdd,
   onDrawing,
+  muted,
+  onMute,
+  onSubstitute,
+  canRestore,
+  onRestore,
 }: {
   /** In the order they were added. DOM order stays stable so moves animate. */
   items: Instrument[];
@@ -90,6 +99,11 @@ export function Stage({
   onAdd?: () => void;
   /** A drawing is in the page as live SVG: make its parts playable. */
   onDrawing?: (id: string, el: SVGSVGElement) => void;
+  muted?: Record<string, boolean>;
+  onMute?: (id: string) => void;
+  onSubstitute?: (id: string) => void;
+  canRestore?: Record<string, boolean>;
+  onRestore?: (id: string) => void;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState<{ w: number; h: number } | null>(null);
@@ -123,6 +137,7 @@ export function Stage({
             <div
               key={item.id}
               data-hero={isHero || undefined}
+              data-muted={muted?.[item.id] || undefined}
               className="instrument absolute top-0 left-0 [container-type:inline-size]"
               style={{
                 width: base,
@@ -139,12 +154,37 @@ export function Stage({
                   aria-label={item.name || "Instrument"}
                   className="block size-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-press-black"
                 >
-                  <Face item={item} onPlayable={onDrawing && ((el) => onDrawing(item.id, el))} />
+                  <Face item={item} isHero={isHero} onPlayable={onDrawing && ((el) => onDrawing(item.id, el))} />
                 </button>
               </div>
             </div>
           );
         })}
+      {box && order[0] && onMute && onSubstitute && (() => {
+        const heroId = order[0];
+        const heroSlot = slots[Math.max(0, order.indexOf(heroId))];
+        if (!heroSlot) return null;
+        return (
+          <div
+            role="group"
+            aria-label="Instrument controls"
+            className="absolute z-30 flex -translate-x-1/2 gap-2"
+            style={{ left: heroSlot.x, top: Math.max(0, heroSlot.y - heroSlot.side / 2 - 42) }}
+          >
+            <button type="button" aria-pressed={!!muted?.[heroId]} onClick={() => onMute(heroId)} className="border-2 border-press-black bg-paper-white px-3 py-1 text-sm hover:bg-press-black hover:text-paper-white">
+              {muted?.[heroId] ? "Muted" : "Mute"}
+            </button>
+            <button type="button" onClick={() => onSubstitute(heroId)} className="border-2 border-press-black bg-paper-white px-3 py-1 text-sm hover:bg-press-black hover:text-paper-white">
+              Substitute
+            </button>
+            {canRestore?.[heroId] && onRestore && (
+              <button type="button" onClick={() => onRestore(heroId)} className="border-2 border-press-black bg-paper-white px-3 py-1 text-sm hover:bg-press-black hover:text-paper-white">
+                Switch back
+              </button>
+            )}
+          </div>
+        );
+      })()}
       {box && addSlot && (
         <button
           type="button"
