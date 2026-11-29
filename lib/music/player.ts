@@ -14,7 +14,7 @@ export interface Part {
    * Plays a note with the object's own sound at an exact time. Returns false when that sound
    * is not ready, and the synth below stands in.
    */
-  sound?: (role: Role, pitch: number, when: number, vel: number) => boolean;
+  sound?: (role: Role, pitch: number, when: number, vel: number, length: number) => boolean;
 }
 
 const TICK_MS = 25;
@@ -123,7 +123,7 @@ export class Player {
             const report = this.onNote;
             setTimeout(() => report(id, role, note.pitch), Math.max(0, (when - this.ctx.currentTime) * 1000));
           }
-          if (sound?.(role, note.pitch, when, note.vel ?? 1)) continue;
+          if (sound?.(role, note.pitch, when, note.vel ?? 1, length)) continue;
           if (role === "rhythm") this.drum(note.pitch, when, note.vel ?? 1);
           else if (role === "bass") this.bass(note.pitch, when, length);
           else this.pluck(note.pitch, when, length);

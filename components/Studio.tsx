@@ -276,8 +276,8 @@ export default function Studio() {
       track: partFor(item.id, role).track,
       muted: !!muted[item.id],
       // The object's own sound, once it has loaded; the player's synth stands in until then.
-      sound: (r: Role, pitch: number, when: number, vel: number) =>
-        playables.current.get(item.id)?.playAt(r, pitch, when, vel) ?? false,
+      sound: (r: Role, pitch: number, when: number, vel: number, length: number) =>
+        playables.current.get(item.id)?.playAt(r, pitch, when, vel, length) ?? false,
     };
   });
   useEffect(() => {
@@ -409,6 +409,9 @@ export default function Studio() {
     const began = sound.ctx.currentTime;
     let heardAt = 0;
     let cancelled = false;
+    // The room's own level, measured in the first moments, so a noisy room is not taken for a voice.
+    let room = 0;
+    let roomReadings = 0;
     const finish = (cancel = false) => {
       cancelled = cancel;
       clearInterval(watch);
@@ -422,7 +425,12 @@ export default function Studio() {
       ear.getFloatTimeDomainData(scratch);
       let sum = 0;
       for (const v of scratch) sum += v * v;
-      const loud = Math.sqrt(sum / scratch.length) > 0.015;
+      const level = Math.sqrt(sum / scratch.length);
+      if (now - began < 0.35) {
+        room = Math.max(room, level);
+        roomReadings++;
+      }
+      const loud = level > Math.max(0.03, roomReadings ? room * 2.5 : 0);
       let hearing = "";
       if (loud) {
         heardAt = now;

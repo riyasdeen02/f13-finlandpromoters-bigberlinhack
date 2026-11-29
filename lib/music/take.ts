@@ -1,5 +1,6 @@
+import { findKey } from "./harmony";
 import { hearNotes } from "./hum";
-import { LOOP_BEATS, type DrumVoice, type Role, type Track, type TrackNote, voiceIndex } from "./library";
+import { LOOP_BARS, LOOP_BEATS, type DrumVoice, type Role, type Track, type TrackNote, voiceIndex } from "./library";
 
 /**
  * Turning a recorded loop into a track. The recording runs against a count-in at a known
@@ -14,6 +15,35 @@ const LATENCY = 0.06;
 const snap = (beats: number) => Math.round(beats / GRID) * GRID;
 const middle = (list: number[]) => [...list].sort((a, b) => a - b)[Math.floor(list.length / 2)];
 
+/** Hummed notes land on eighths: a voice is not precise enough for anything finer. */
+const HUM_GRID = 0.5;
+
+/**
+ * Tidy a hummed part after it is written down:
+ *  - notes sung slightly out of key move to the nearest note of the key the tune is in;
+ *  - each note runs up to the next when the gap between them is small, so the line is not choppy;
+ *  - the same note twice in a row with no gap is one longer note.
+ */
+function tidyMelody(notes: TrackNote[]): TrackNote[] {
+  if (notes.length < 3) return notes;
+  const { tonic, minor } = findKey(notes);
+  const scale = minor ? [0, 2, 3, 5, 7, 8, 10] : [0, 2, 4, 5, 7, 9, 11];
+  const inKey = (pitch: number) => scale.includes((((pitch - tonic) % 12) + 12) % 12);
+  const out: TrackNote[] = [];
+  for (const n of notes) {
+    // A semitone off the key is far more likely a wobble than an intended accidental.
+    const pitch = inKey(n.pitch) ? n.pitch : inKey(n.pitch - 1) ? n.pitch - 1 : n.pitch + 1;
+    const last = out[out.length - 1];
+    if (last && last.pitch === pitch && last.beat + last.len >= n.beat && n.len <= HUM_GRID) last.len = n.beat + n.len - last.beat;
+    else out.push({ ...n, pitch });
+  }
+  for (let i = 0; i < out.length - 1; i++) {
+    const gap = out[i + 1].beat - (out[i].beat + out[i].len);
+    if (gap > 0 && gap <= HUM_GRID) out[i].len += gap;
+  }
+  return out;
+}
+
 /**
  * A hummed recording as a melody or harmony part. Null when no tune was heard.
  * With `fromFirst`, the tune starts on beat one wherever in the recording it began: for a
@@ -26,17 +56,22 @@ export function humToTrack(samples: Float32Array, rate: number, bpm: number, rol
   const heard = all.map((n) => ({ ...n, start: n.start - lead, end: n.end - lead }));
   // Whatever octave it was sung in, the part sits where its role belongs.
   const shift = 12 * Math.round(((role === "bass" ? 45 : 66) - middle(heard.map((n) => n.midi))) / 12);
+  const grid = (beats: number) => Math.round(beats / HUM_GRID) * HUM_GRID;
   const notes: TrackNote[] = [];
   for (const n of heard) {
-    const beat = Math.max(0, snap(((n.start - LATENCY) * bpm) / 60));
+    const beat = Math.max(0, grid(((n.start - LATENCY) * bpm) / 60));
     if (beat >= LOOP_BEATS) continue;
-    const len = Math.min(LOOP_BEATS - beat, Math.max(GRID, snap(((n.end - n.start) * bpm) / 60)));
+    const len = Math.min(LOOP_BEATS - beat, Math.max(HUM_GRID, grid(((n.end - n.start) * bpm) / 60)));
     const last = notes[notes.length - 1];
-    if (last && last.beat + last.len > beat) last.len = Math.max(GRID, beat - last.beat);
-    if (last && last.beat === beat) continue;
+    // Two notes on the same eighth: the longer one is the note that was meant.
+    if (last && last.beat === beat) {
+      if (len > last.len) notes[notes.length - 1] = { beat, len, pitch: n.midi + shift };
+      continue;
+    }
+    if (last && last.beat + last.len > beat) last.len = Math.max(HUM_GRID, beat - last.beat);
     notes.push({ beat, len, pitch: n.midi + shift });
   }
-  return notes.length ? { kind: "melody", notes } : null;
+  return notes.length ? { kind: "melody", notes: tidyMelody(notes) } : null;
 }
 
 /** In-place radix-2 FFT. */
@@ -92,9 +127,6 @@ function brightness(samples: Float32Array, at: number, rate: number): number {
   return total ? weighted / total : 0;
 }
 
-/** The drum sounds a beatbox maps to, by how many separate sounds the object has. */
-const KITS: DrumVoice[][] = [["kick"], ["kick", "hat"], ["kick", "snare", "hat"]];
-
 /**
  * A beatboxed loop as a drum part. Each hit is found by its sudden loudness, then sorted by
  * brightness into as many bands as the object has sounds: the darkest hits go to its low
@@ -116,44 +148,35 @@ export function beatboxToTrack(samples: Float32Array, rate: number, bpm: number,
   const floor = sorted[Math.floor(count * 0.2)];
   const top = sorted[Math.floor(count * 0.995)];
   if (top < 0.01) return null;
-  const gate = Math.max(top * 0.14, floor * 4);
+  // A hit has to stand well clear of the room: breaths and lip noise stay below this.
+  const gate = Math.max(top * 0.13, floor * 5);
 
-  // A hit: loudness jumps well above what it was 15 ms earlier, at least 90 ms after the last one.
+  // A hit: loudness doubles within 15 ms, at least 100 ms after the last one.
   const hits: { time: number; peak: number; bright: number }[] = [];
   let lastHit = -100;
   for (let f = 3; f < count; f++) {
-    if (loud[f] < gate || loud[f] < loud[f - 3] * 1.8 || f - lastHit < 18) continue;
+    if (loud[f] < gate || loud[f] < loud[f - 3] * 2 || f - lastHit < 20) continue;
     let peak = loud[f];
     for (let k = f; k < Math.min(count, f + 8); k++) peak = Math.max(peak, loud[k]);
     hits.push({ time: (f * hop) / rate, peak, bright: Math.log2(Math.max(60, brightness(samples, f * hop, rate))) });
     lastHit = f;
   }
+  // Anything much quieter than the loudest hit is an echo or a breath between hits.
+  const strongest = Math.max(0, ...hits.map((h) => h.peak));
+  for (let i = hits.length - 1; i >= 0; i--) if (hits[i].peak < strongest * 0.14) hits.splice(i, 1);
   if (hits.length === 0) return null;
   if (fromFirst) {
     const lead = hits[0].time - LATENCY;
     for (const h of hits) h.time -= lead;
   }
 
-  // Sort the hits into bands of brightness (k-means in one dimension).
-  const values = hits.map((h) => h.bright).sort((a, b) => a - b);
-  const spread = values[values.length - 1] - values[0];
-  const k = Math.max(1, Math.min(3, bands, hits.length, spread < 0.7 ? 1 : spread < 2.2 ? 2 : 3));
-  let centres = Array.from({ length: k }, (_, i) => values[Math.floor(((i + 0.5) * values.length) / k)]);
-  const nearest = (v: number) => centres.reduce((best, c, i) => (Math.abs(c - v) < Math.abs(centres[best] - v) ? i : best), 0);
-  for (let round = 0; round < 12; round++) {
-    const sums = new Array(k).fill(0);
-    const sizes = new Array(k).fill(0);
-    for (const h of hits) {
-      const c = nearest(h.bright);
-      sums[c] += h.bright;
-      sizes[c]++;
-    }
-    centres = centres.map((c, i) => (sizes[i] ? sums[i] / sizes[i] : c));
-  }
-  const order = centres.map((c, i) => [c, i]).sort((a, b) => a[0] - b[0]).map(([, i]) => i);
-  // One band only: name it by how bright it actually is.
-  const single: DrumVoice = centres[0] < Math.log2(900) ? "kick" : centres[0] < Math.log2(3500) ? "snare" : "hat";
-  const kit = k === 1 ? [single] : KITS[k - 1];
+  // Name each hit by where its energy sits: a "boom" is dark, a "ka" or "psh" is in the middle,
+  // a "ts" is bright. Fixed boundaries are steadier than comparing the hits with each other,
+  // which goes wrong whenever one kind of sound is missing from the take.
+  const kindOf = (bright: number): DrumVoice => (bright < Math.log2(750) ? "kick" : bright < Math.log2(3800) ? "snare" : "hat");
+  // An object with fewer sounds than that folds the middle band into its neighbours.
+  const fold = (voice: DrumVoice, bright: number): DrumVoice =>
+    bands >= 3 ? voice : bands === 2 ? (voice === "snare" ? (bright < Math.log2(1700) ? "kick" : "hat") : voice) : "kick";
 
   const loudest = Math.max(...hits.map((h) => h.peak));
   const notes: TrackNote[] = [];
@@ -161,10 +184,38 @@ export function beatboxToTrack(samples: Float32Array, rate: number, bpm: number,
   for (const h of hits) {
     const beat = Math.max(0, snap(((h.time - LATENCY) * bpm) / 60));
     if (beat >= LOOP_BEATS) continue;
-    const pitch = voiceIndex(kit[order.indexOf(nearest(h.bright))]);
+    const pitch = voiceIndex(fold(kindOf(h.bright), h.bright));
     if (taken.has(`${beat}:${pitch}`)) continue;
     taken.add(`${beat}:${pitch}`);
     notes.push({ beat, len: GRID, pitch, vel: Math.min(1, Math.max(0.35, h.peak / loudest)) });
   }
-  return notes.length ? { kind: "drums", notes } : null;
+  return notes.length ? { kind: "drums", notes: tidyBeat(notes) } : null;
+}
+
+/**
+ * Tidy a beatboxed part after it is written down. People beatbox one bar and repeat it, never
+ * quite the same way twice. So the bar that was meant is worked out by vote: a hit stays if it
+ * appears in at least half of the bars that were recorded, and that one bar then fills the
+ * whole loop. A single recorded bar is simply repeated.
+ */
+function tidyBeat(notes: TrackNote[]): TrackNote[] {
+  const bars = new Set(notes.map((n) => Math.floor(n.beat / 4)));
+  if (bars.size === 0) return notes;
+  const votes = new Map<string, { at: number; pitch: number; count: number; vel: number }>();
+  for (const n of notes) {
+    const at = n.beat % 4;
+    const key = `${at}:${n.pitch}`;
+    const v = votes.get(key) ?? { at, pitch: n.pitch, count: 0, vel: 0 };
+    v.count++;
+    v.vel += n.vel ?? 1;
+    votes.set(key, v);
+  }
+  const needed = Math.max(1, Math.ceil(bars.size / 2));
+  const bar = [...votes.values()].filter((v) => v.count >= needed);
+  if (bar.length === 0) return notes;
+  const out: TrackNote[] = [];
+  for (let b = 0; b < LOOP_BARS; b++) {
+    for (const v of bar) out.push({ beat: b * 4 + v.at, len: GRID, pitch: v.pitch, vel: Math.min(1, v.vel / v.count) });
+  }
+  return out.sort((a, b) => a.beat - b.beat);
 }

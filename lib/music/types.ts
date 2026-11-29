@@ -19,9 +19,17 @@ export interface Voice {
   direction?: Direction;
   /** For a slide: the drawn part it travels along (a toaster lever's track), so it moves the real distance. */
   along?: string;
+  /**
+   * For the sounding part of a real musical instrument: what kind of sound it is, played by a
+   * built-in model of that instrument. Missing: the part gets a generated sound effect.
+   */
+  timbre?: Timbre;
   /** For a real instrument's pitched part: the MIDI notes its pieces really play, lowest first. */
   tuning?: number[];
 }
+
+export const TIMBRES = ["plucked", "piano", "mallet", "bell", "wind", "brass", "bowed", "kick", "snare", "hat", "cymbal", "tom"] as const;
+export type Timbre = (typeof TIMBRES)[number];
 
 export const MOTIONS = ["lift", "press", "slide", "spin", "flip", "swing", "shake"] as const;
 export type Motion = (typeof MOTIONS)[number];

@@ -16,7 +16,8 @@ const MINOR_CHORDS: [number, boolean, number][] = [[0, true, 1], [5, true, 0.7],
 
 const pc = (n: number) => ((n % 12) + 12) % 12;
 
-function findKey(notes: TrackNote[]): { tonic: number; minor: boolean } {
+/** The key a set of notes is most likely in. */
+export function findKey(notes: TrackNote[]): { tonic: number; minor: boolean } {
   const weight = new Array(12).fill(0);
   for (const n of notes) weight[pc(n.pitch)] += n.len;
   // Where the tune comes to rest says a lot about its home note.
