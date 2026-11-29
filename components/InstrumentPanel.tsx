@@ -1,12 +1,12 @@
 "use client";
 
-import { BEATS, ROLES, type Role, type Track } from "@/lib/music/library";
+import { BEATS, LOOP_BARS, ROLES, type Role, type Track } from "@/lib/music/library";
 import { TrackLane } from "./TrackLane";
 
 const PROMPT: Record<Role, string> = {
-  rhythm: "Press, beatbox, and it plays back.",
-  melody: "Press, hum the tune, and it plays back.",
-  bass: "Press, hum the harmony, and it plays back.",
+  rhythm: "Press, then beatbox four bars. The band joins in when you start.",
+  melody: "Press, then hum four bars. The band joins in when you start.",
+  bass: "Press, then hum four bars. The band joins in when you start.",
 };
 
 /** Each role, when picked, wears its own sticker colour. */
@@ -42,11 +42,14 @@ export interface TakeState {
   seconds: number;
   /** What is being picked up right now: a note name while humming, or "sound" while beatboxing. */
   hearing: string;
+  /** Which of the four bars is being recorded, from 1; 0 or absent while waiting for the first sound. */
+  bar?: number;
 }
 
 /**
- * Record a take by voice to replace this instrument's part. Press, hum or beatbox, and it
- * stops by itself when you go quiet (or press again), then plays straight back.
+ * Record a take by voice to replace this instrument's part. Press, and at the first sound the
+ * band comes in with the click; four bars later it stops by itself (or press again) and the
+ * band plays on with the new part. Clear empties the track; Undo steps back.
  */
 function Take({
   role,
@@ -54,12 +57,14 @@ function Take({
   problem,
   onRecord,
   onUndo,
+  onClear,
 }: {
   role: Role;
   take: TakeState;
   problem: string;
   onRecord: () => void;
   onUndo?: () => void;
+  onClear?: () => void;
 }) {
   const busy = take.phase !== "idle";
   return (
@@ -76,13 +81,20 @@ function Take({
       </button>
       {onUndo && !busy && (
         <button type="button" onClick={onUndo} className="min-h-6 px-1 text-caption font-bold underline decoration-1 underline-offset-4 hover:decoration-2">
-          Undo take
+          Undo
+        </button>
+      )}
+      {onClear && !busy && (
+        <button type="button" onClick={onClear} className="min-h-6 px-1 text-caption font-bold underline decoration-1 underline-offset-4 hover:decoration-2">
+          Clear track
         </button>
       )}
       <span className="text-caption" aria-live="polite">
         {take.phase === "recording" ? (
           <span className="font-bold tabular-nums">
-            Listening, {take.seconds}s. {take.hearing ? `Hearing ${take.hearing}.` : "Nothing heard yet."}
+            {take.bar
+              ? `Recording bar ${take.bar} of ${LOOP_BARS}.${take.hearing ? ` Hearing ${take.hearing}.` : ""}`
+              : "Listening. Start when you are ready."}
           </span>
         ) : take.phase === "working" ? (
           "Writing down what it heard."
@@ -110,6 +122,7 @@ export function InstrumentPanel({
   takeProblem,
   onRecord,
   onUndo,
+  onClear,
   harmony,
   onHarmony,
   position,
@@ -124,6 +137,8 @@ export function InstrumentPanel({
   onRecord: () => void;
   /** Present when there is a take to go back from. */
   onUndo?: () => void;
+  /** Present when the track has notes to clear. */
+  onClear?: () => void;
   /** Where the loop is, in beats, or -1 when stopped: drives the line across the track. */
   position?: () => number;
   onRole: (role: Role) => void;
@@ -150,7 +165,7 @@ export function InstrumentPanel({
       {/* The track, with what writes into it right above: this instrument's own take, or the band's song. */}
       <div className="flex flex-col gap-2">
         <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
-          <Take key={role} role={role} take={take} problem={takeProblem} onRecord={onRecord} onUndo={onUndo} />
+          <Take key={role} role={role} take={take} problem={takeProblem} onRecord={onRecord} onUndo={onUndo} onClear={onClear} />
           {role === "melody" && (
             <button
               type="button"

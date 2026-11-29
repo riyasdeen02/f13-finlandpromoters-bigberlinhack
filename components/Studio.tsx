@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { BEATS, LOOP_BEATS, SONGS, type Pick, type Role, type Track, guessRole, resolvePick } from "@/lib/music/library";
+import { BEATS, LOOP_BARS, LOOP_BEATS, SONGS, type Pick, type Role, type Track, guessRole, resolvePick } from "@/lib/music/library";
 import { type Key, chordify, findKey, keyFromName } from "@/lib/music/harmony";
 import { ftom, noteName } from "@/lib/music/notes";
 import { detectPitch } from "@/lib/music/pitch";
@@ -90,6 +90,11 @@ export default function Studio() {
   const [take, setTake] = useState<TakeState>({ phase: "idle", seconds: 0, hearing: "" });
   const [takeProblem, setTakeProblem] = useState("");
   const stopTake = useRef<(() => void) | null>(null);
+  // The instrument being recorded once its four bars have begun: its old part is silent and the
+  // click is on, so the voice is recorded against the rest of the band.
+  const [recordingId, setRecordingId] = useState<string | null>(null);
+  // Bumped to start the loop again from the top, as when a new take joins the band.
+  const [round, setRound] = useState(0);
   // The transport. Each part plays through its object's own sounds, with a synth as the fallback.
   const [playing, setPlaying] = useState(false);
   const [bpm, setBpm] = useState(100);
@@ -265,7 +270,7 @@ export default function Studio() {
   const takeKey = (id: string, role: Role) => `${activeTrack?.id}:${id}:${role}`;
   const ownTake = (id: string, role: Role) => takes[takeKey(id, role)]?.at(-1);
   // A hummed melody gets a harmony written for it, so the harmony instruments have something to play.
-  const hummed = items.map((item) => (roleOf(item) === "melody" ? ownTake(item.id, "melody") : undefined)).find(Boolean);
+  const hummed = items.map((item) => (roleOf(item) === "melody" ? ownTake(item.id, "melody") : undefined)).find((t) => t?.notes.length);
   // The tune the band is built around: a hummed one, or the one a song search found.
   const tune = hummed ?? activeTrack?.melody;
   // The key the track is in: the song's own, or the one its tune is in. Every harmony uses it.
@@ -288,23 +293,28 @@ export default function Studio() {
       id: item.id,
       role,
       track: partFor(item.id, role).track,
-      muted: !!muted[item.id],
+      muted: !!muted[item.id] || recordingId === item.id,
       // The object's own sound, once it has loaded; the player's synth stands in until then.
       sound: (r: Role, pitch: number, when: number, vel: number, length: number) =>
         playables.current.get(item.id)?.playAt(r, pitch, when, vel, length) ?? false,
     };
   });
+  // The click is always on while a take is being recorded, so there is a beat to sing to.
+  const click = metronome || recordingId !== null;
   useEffect(() => {
-    player.current?.set(parts, bpm, metronome);
+    player.current?.set(parts, bpm, click);
   });
   useEffect(() => {
     if (playing && player.current) {
-      player.current.set(parts, bpm, metronome);
+      // Always from the top: a new round starts the loop again with the parts as they are now.
+      player.current.stop();
+      player.current.set(parts, bpm, click);
       player.current.start();
     } else player.current?.stop();
     // Only start or stop here; the effect above keeps parts, tempo and click up to date.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [playing]);
+  }, [playing, round]);
+
   useEffect(() => () => player.current?.close(), []);
 
   // Playing the drawings by hand, as on main: Gemini picks the playable parts and how they
@@ -340,6 +350,19 @@ export default function Studio() {
     [getEngine],
   );
 
+  /** Play or stop the band. Audio may only be made and woken inside a click or a key press. */
+  const togglePlay = () => {
+    if (items.length === 0 || stopTake.current) return;
+    // The band shares the engine's clock and output, so the objects' sounds stay in time.
+    player.current ??= new Player(getEngine());
+    player.current.onNote = showNote;
+    getEngine().wake();
+    setPlaying((p) => !p);
+  };
+  const togglePlayRef = useRef(togglePlay);
+  useEffect(() => {
+    togglePlayRef.current = togglePlay;
+  });
   // Spotlight-style add bar, opened from the add spot in the collage or Cmd/Ctrl+K.
   const spotlight = useRef<HTMLDialogElement>(null);
   const trackPicker = useRef<HTMLDialogElement>(null);
@@ -352,6 +375,14 @@ export default function Studio() {
       const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]");
       if (typing || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
       if (spotlight.current?.open || trackPicker.current?.open) return;
+      // The space bar plays and stops the band, wherever the focus is. A focused button would
+      // also be pressed by it, so the focus is let go first.
+      if (e.code === "Space") {
+        e.preventDefault();
+        if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        togglePlayRef.current();
+        return;
+      }
       const key = hero()?.byLetter.get(e.key.toLowerCase());
       if (!key) return;
       getEngine().wake();
@@ -373,10 +404,12 @@ export default function Studio() {
   }, [getEngine]);
 
   /**
-   * Record the voice for the instrument in the middle: press, hum or beatbox, and it stops
-   * when you go quiet (or press again) and plays straight back. Humming becomes a melody or
-   * harmony part; beatboxing becomes drums, split into as many bands as the object has sounds.
-   * The take starts on beat one wherever in the recording the first sound came.
+   * Record the voice for the instrument in the middle. Pressing stops the band and listens.
+   * At the first sound the band starts from the top with the click on (this instrument's old
+   * part silent), and the voice is recorded for exactly one loop of four bars. Then the band
+   * starts again at once with the new part in it. Humming becomes a melody or harmony part;
+   * beatboxing becomes drums, split into as many bands as the object has sounds.
+   * The take starts on beat one, which is where the first sound came.
    */
   const recordTake = async () => {
     if (stopTake.current) {
@@ -399,9 +432,10 @@ export default function Studio() {
     }
     let stream: MediaStream;
     try {
-      // Noise suppression would treat a steady hum as noise and remove it.
+      // Noise suppression would treat a steady hum as noise and remove it. Echo cancellation
+      // stays on: the band plays while the voice is recorded, and it keeps the band out of the take.
       stream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+        audio: { echoCancellation: true, noiseSuppression: false, autoGainControl: true },
       });
     } catch {
       setTakeProblem("The microphone is blocked. Allow it in the browser and try again.");
@@ -417,8 +451,9 @@ export default function Studio() {
     source.connect(ear);
     const scratch = new Float32Array(ear.fftSize);
 
-    // One loop is all a track holds, so there is no point listening for longer.
-    const longest = Math.min(20, (LOOP_BEATS * 60) / tempo + 1.5);
+    // One loop is all a track holds: the take is exactly that long, counted from the first sound.
+    const loop = (LOOP_BEATS * 60) / tempo;
+    let startedAt = 0;
     // Timed on the audio clock, in seconds.
     const began = sound.ctx.currentTime;
     let heardAt = 0;
@@ -450,10 +485,19 @@ export default function Studio() {
         heardAt = now;
         const hz = role === "rhythm" ? null : detectPitch(scratch, sound.ctx.sampleRate, 80, 1000, 0.22);
         hearing = hz ? noteName(Math.round(ftom(hz))) : "sound";
+        if (!startedAt) {
+          // The first sound is beat one: bring the band in with the click.
+          startedAt = now;
+          player.current ??= new Player(sound);
+          player.current.onNote = showNote;
+          setRecordingId(item.id);
+          setPlaying(true);
+        }
       }
-      setTake({ phase: "recording", seconds: Math.floor(now - began), hearing });
-      // Done when it has been quiet for a moment after something was heard, or time is up.
-      if ((heardAt && now - heardAt > 1.6) || now - began > longest || (!heardAt && now - began > 7)) finish();
+      const bar = startedAt ? Math.min(LOOP_BARS, Math.floor(((now - startedAt) / loop) * LOOP_BARS) + 1) : 0;
+      setTake({ phase: "recording", seconds: Math.floor(now - began), hearing, bar });
+      // Done when the four bars are over, or when nothing at all was heard.
+      if ((startedAt && now - startedAt >= loop) || (!startedAt && now - began > 7)) finish();
     }, 80);
     stopTake.current = () => finish(false);
     recorder.start();
@@ -461,6 +505,7 @@ export default function Studio() {
 
     recorder.onstop = async () => {
       if (cancelled) {
+        setRecordingId(null);
         setTake({ phase: "idle", seconds: 0, hearing: "" });
         return;
       }
@@ -477,6 +522,8 @@ export default function Studio() {
         track = null;
       }
       setTake({ phase: "idle", seconds: 0, hearing: "" });
+      // The old part comes back and the click goes back to how it was set.
+      setRecordingId(null);
       if (!track) {
         setTakeProblem(
           !heardAt
@@ -489,9 +536,10 @@ export default function Studio() {
       }
       const made = track;
       setTakes((all) => ({ ...all, [key]: [...(all[key] ?? []), made] }));
-      // Play it straight back, with the rest of the band.
+      // The band starts again from the top straight away, with the new part in it.
       player.current ??= new Player(sound);
       player.current.onNote = showNote;
+      setRound((n) => n + 1);
       setPlaying(true);
     };
   };
@@ -501,6 +549,15 @@ export default function Studio() {
     if (!heroItem) return;
     const key = takeKey(heroItem.id, roleOf(heroItem));
     setTakes((all) => ({ ...all, [key]: (all[key] ?? []).slice(0, -1) }));
+  };
+
+  /** Empty the middle instrument's track, so it plays nothing. Kept as a take, so Undo brings the notes back. */
+  const clearTrack = () => {
+    if (!heroItem) return;
+    const role = roleOf(heroItem);
+    const key = takeKey(heroItem.id, role);
+    const blank: Track = { kind: role === "rhythm" ? "drums" : "melody", notes: [] };
+    setTakes((all) => ({ ...all, [key]: [...(all[key] ?? []), blank] }));
   };
 
   /** A new empty track at the current tempo: notes come later from recording or a beat. */
@@ -638,14 +695,7 @@ export default function Studio() {
             playing={playing}
             bpm={bpm}
             metronome={metronome}
-            onPlay={() => {
-              // Make and wake the audio inside the click, where browsers allow it.
-              // The band shares the engine's clock and output, so the objects' sounds stay in time.
-              player.current ??= new Player(getEngine());
-              player.current.onNote = showNote;
-              getEngine().wake();
-              setPlaying((p) => !p);
-            }}
+            onPlay={togglePlay}
             onBpm={setTrackBpm}
             onMetronome={() => setMetronome((m) => !m)}
             position={position}
@@ -698,6 +748,7 @@ export default function Studio() {
                   takeProblem={takeProblem}
                   onRecord={recordTake}
                   onUndo={ownTake(heroItem.id, role) ? undoTake : undefined}
+                  onClear={part.track.notes.length ? clearTrack : undefined}
                   position={position}
                   onRole={(next) => setRoles((all) => ({ ...all, [heroItem.id]: next }))}
                   rhythmPreset={activeTrack?.rhythmPreset ?? ""}
