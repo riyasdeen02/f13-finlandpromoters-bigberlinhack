@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { BEATS, LOOP_BEATS, SONGS, type Pick, type Role, type Track, guessRole, resolvePick } from "@/lib/music/library";
-import { type Key, findKey, harmonise, keyFromName } from "@/lib/music/harmony";
+import { type Key, chordify, findKey, keyFromName } from "@/lib/music/harmony";
 import { ftom, noteName } from "@/lib/music/notes";
 import { detectPitch } from "@/lib/music/pitch";
 import { beatboxToTrack, humToTrack } from "@/lib/music/take";
@@ -270,15 +270,12 @@ export default function Studio() {
   const tune = hummed ?? activeTrack?.melody;
   // The key the track is in: the song's own, or the one its tune is in. Every harmony uses it.
   const trackKey = activeTrack?.key ?? (tune?.notes.length ? findKey(tune.notes) : null);
-  const harmony = useMemo(() => (tune ? harmonise(tune, trackKey) : null), [tune, trackKey]);
   const partFor = (id: string, role: Role): { track: Track; source: "take" | "harmony" | "song" } => {
-    // The harmony instrument: in key with the band's tune, or with its own melody when there is none.
+    // Harmony on: this instrument's own melody, note for note, each note turned into a chord in the
+    // track's key (or the key of this melody when the track has none).
     if (role === "melody" && harmonyId === id) {
-      const own = harmony ?? (() => {
-        const melody = ownTake(id, "melody") ?? activeTrack?.melody ?? resolvePick(pickForRole("melody"), "melody");
-        return melody.notes.length ? harmonise(melody, trackKey) : null;
-      })();
-      if (own) return { track: own, source: "harmony" };
+      const melody = ownTake(id, "melody") ?? activeTrack?.melody ?? resolvePick(pickForRole("melody"), "melody");
+      if (melody.notes.length) return { track: chordify(melody, trackKey), source: "harmony" };
     }
     const own = ownTake(id, role);
     if (own) return { track: own, source: "take" };

@@ -153,7 +153,7 @@ export function InstrumentPanel({
               type="button"
               aria-pressed={harmony}
               onClick={onHarmony}
-              title="Play a harmony in key with the band instead of the tune"
+              title="Turn each note of this melody into a chord"
               className="pill aria-pressed:bg-mint-pop aria-pressed:text-carbon"
             >
               Harmony
@@ -175,7 +175,7 @@ export function InstrumentPanel({
           )}
         </div>
         <TrackLane track={track} />
-        {source === "harmony" && <p className="text-caption">A harmony in key with the band. Turn Harmony off to play the tune.</p>}
+        {source === "harmony" && <p className="text-caption">Each note of the melody played as a chord, in the track&apos;s key.</p>}
       </div>
     </section>
   );

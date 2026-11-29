@@ -137,3 +137,44 @@ export function harmonise(melody: Track, known?: Key | null): Track {
   }
   return { kind: "melody", notes: out };
 }
+
+/**
+ * Harmonise a melody note by note: every note becomes a chord of the key that contains it, with
+ * the melody note on top and the other two chord notes just below, so the tune stays on top
+ * and keeps its exact rhythm. I, IV and V are preferred, then vi, ii and iii; a note outside
+ * the key gets the major chord it tops.
+ */
+export function chordify(melody: Track, known?: Key | null): Track {
+  const notes = melody.notes.filter((n) => n.len > 0);
+  if (melody.kind !== "melody" || notes.length === 0) return melody;
+  const { tonic, minor } = known ?? findKey(notes);
+  // Chords of the key in order of preference: [steps above the tonic, minor?].
+  const order: [number, boolean][] = minor
+    ? [[0, true], [5, true], [7, false], [8, false], [3, false], [10, false]]
+    : [[0, false], [5, false], [7, false], [9, true], [2, true], [4, true]];
+
+  const out: TrackNote[] = [];
+  for (const n of notes) {
+    const p = pc(n.pitch);
+    let tones: number[] | null = null;
+    for (const [step, isMinor] of order) {
+      const root = pc(tonic + step);
+      const chord = [root, pc(root + (isMinor ? 3 : 4)), pc(root + 7)];
+      if (chord.includes(p)) {
+        tones = chord;
+        break;
+      }
+    }
+    tones ??= [pc(p - 7), pc(p - 3), p]; // outside the key: the major chord this note tops
+    // The other two chord notes, each the nearest one below the melody note.
+    const below = tones
+      .filter((t) => t !== p)
+      .map((t) => {
+        let m = n.pitch - 1;
+        while (pc(m) !== t) m--;
+        return m;
+      });
+    out.push({ ...n }, ...below.map((pitch) => ({ ...n, pitch, vel: (n.vel ?? 1) * 0.8 })));
+  }
+  return { kind: "melody", notes: out };
+}
