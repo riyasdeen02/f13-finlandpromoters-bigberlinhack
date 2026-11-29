@@ -1,5 +1,5 @@
 import { askJson } from "@/lib/gemini/server";
-import type { Design, PartCount, Voice } from "@/lib/music/types";
+import { DIRECTIONS, MOTIONS, type Design, type PartCount, type Voice } from "@/lib/music/types";
 import { cacheRead, cacheWrite, hashOf } from "@/lib/server-cache";
 import { soundsAvailable } from "@/lib/sound/server";
 
@@ -17,7 +17,7 @@ export async function POST(req: Request) {
     return Response.json({ error: { message: "Nothing to design." } }, { status: 400 });
   }
 
-  const name = `${hashOf([object, parts])}.json`;
+  const name = `${hashOf(["motion", object, parts])}.json`;
   const hit = await cacheRead("design", name);
   if (hit) return Response.json({ ...JSON.parse(hit.toString()), samples: soundsAvailable() });
 
@@ -38,11 +38,13 @@ For each chosen part give:
 - kind: "pitched" if it should play melodies, "hit" for percussion
 - sound: a prompt for a sound-effect generator, describing ONE single short dry isolated sound this part makes when played. No music, no melody, no background, no reverb tail. Under 20 words.
 - seconds: 0.5 to 2
+- motion: how the real part moves when it is played or used. One of: "lift" (comes off and drops back: a cap, a lid lifted straight up), "press" (pushed in a little: a button, a key, a pad), "slide" (travels along and returns: a drawer, a slider, a tray), "spin" (turns right round: a wheel, a knob, a dial), "flip" (hinges open and shut: a lid, a flap, a lever), "swing" (hangs and sways: a bell, a handle, a pendulum), "shake" (just trembles: a string, a drum skin, a solid body).
+- direction: the way it moves first, as seen in a normal front view: "up", "down", "left" or "right".
 
 Exactly one part must be "pitched". Pick the one with the clearest ringing or singing tone; if the object is a real instrument, pick its note-making part (keys, strings, bars, pipes) and prefer a part that appears many times.
 Also give "tagline": a dry, playful line of at most 7 words about playing this object, with no exclamation mark.
 
-Reply as JSON: {"tagline": string, "voices": [{"part": string, "kind": string, "sound": string, "seconds": number}]}`,
+Reply as JSON: {"tagline": string, "voices": [{"part": string, "kind": string, "sound": string, "seconds": number, "motion": string, "direction": string}]}`,
   );
   if (!answer?.voices) return null;
 
@@ -57,6 +59,8 @@ Reply as JSON: {"tagline": string, "voices": [{"part": string, "kind": string, "
       kind: v.kind === "pitched" ? "pitched" : "hit",
       sound: v.sound.slice(0, 220),
       seconds: Math.min(2, Math.max(0.5, Number(v.seconds) || 1)),
+      motion: MOTIONS.find((m) => m === v.motion),
+      direction: DIRECTIONS.find((d) => d === v.direction),
     });
   }
   if (voices.length === 0) return null;

@@ -1,5 +1,15 @@
 # To do
 
+**Done on the `claude/studio-todo` branch** (off `studio-collage`): items 1, 2, 3, 5 and 6 below. Item 4 (song search) is still open. What was built:
+
+- **1. Keyboard.** A key listener in `Studio.tsx` plays the hero's parts (`press` / `release`, so a held melody key sustains). Letter badges show on the hero only, and only on devices with a mouse or trackpad.
+- **2. Real sounds in playback.** `Player` now shares the `Engine`'s audio clock and output, and each part has a `sound` callback (`Instrument.playAt`) that plays the object's own ElevenLabs sample at the scheduled time. The synth is the fallback while a sound loads or when there is no key.
+- **3. Humming and beatboxing.** Record does a one-bar count-in, records one loop, and writes a take into that instrument's track for the active band track (`lib/music/take.ts`). Humming becomes melody or harmony notes; beatboxing is split by brightness into as many bands as the object has sounds. "Undo take" goes back. Not built: quantize strength, key/scale lock.
+- **5. Harmony.** `lib/music/harmony.ts` finds the key of a melody and writes a root-and-fifth line that changes every two beats. Harmony instruments get it automatically once a melody has been hummed, until they record their own.
+- **6. Moving parts.** `/api/design` also returns a motion (lift, press, slide, spin, flip, swing, shake) and a direction per playable part, and `Instrument.move` animates the part and its lit copy that way on every hit.
+
+The original notes follow.
+
 Open work on the studio (`studio-collage` branch). Each item says what is missing and where the existing code to start from lives.
 
 ## 1. Computer keyboard plays the object's parts

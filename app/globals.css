@@ -313,8 +313,22 @@ body::before {
   pointer-events: none;
   text-anchor: middle;
 }
+/* Key letters: only on the instrument in the middle, and only where there is a real keyboard. */
 .stage .badge {
   display: none;
+}
+@media (hover: hover) and (pointer: fine) {
+  .instrument[data-hero] .stage .badge {
+    display: block;
+  }
+}
+.stage .badge rect {
+  fill: var(--color-carbon);
+  rx: 3px;
+}
+.stage .badge text {
+  fill: var(--color-paper-white);
+  font-weight: 700;
 }
 .stage .ring {
   fill: none;

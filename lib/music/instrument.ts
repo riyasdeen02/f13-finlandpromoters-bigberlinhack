@@ -1,5 +1,6 @@
 "use client";
 import type { Engine } from "./engine";
+import { DRUM_VOICES, type Role } from "./library";
 import { mtof, noteName, scaleNotes } from "./notes";
 import { samplePitch } from "./pitch";
 import type { Design, Tune, Voice } from "./types";
@@ -19,6 +20,8 @@ export interface Key {
   cx: number;
   cy: number;
   top: number;
+  /** The space the whole key takes up, in drawing units. */
+  box: { x: number; y: number; w: number; h: number };
 }
 
 export const MELODY_KEYS = "asdfghjkl;'";
@@ -247,16 +250,101 @@ export class Instrument {
       ring.remove();
       note.remove();
     }, 800);
-    for (const el of key.els) el.animate(
-      [
-        { transform: "scale(1.05)" },
-        { transform: `translateX(${this.unit * 0.22}px)`, offset: 0.25 },
-        { transform: `translateX(${-this.unit * 0.16}px)`, offset: 0.5 },
-        { transform: `translateX(${this.unit * 0.08}px)`, offset: 0.75 },
+    // The part moves once its lit copy exists, so both travel together.
+    queueMicrotask(() => this.move(key));
+  }
+
+  /**
+   * The part moves the way the real thing does when it sounds: a cap lifts off, a button is
+   * pressed in, a drawer slides, a wheel spins, a lid hinges open, a bell swings.
+   * Gemini chose the motion along with the sound; without one, the part just trembles.
+   */
+  private move(key: Key) {
+    const voice = this.voices.get(key.part)?.voice;
+    const motion = voice?.motion ?? "shake";
+    const dir = voice?.direction ?? "up";
+    const u = this.unit;
+    const { x, y, w, h } = key.box;
+    const size = Math.max(w, h);
+    const dx = dir === "left" ? -1 : dir === "right" ? 1 : 0;
+    const dy = dir === "up" ? -1 : dir === "down" ? 1 : 0;
+    const reach = (share: number, least: number, most: number) => Math.min(u * most, Math.max(u * least, size * share));
+    let origin = `${key.cx}px ${key.cy}px`;
+    let frames: Keyframe[];
+    let duration = 440;
+
+    if (motion === "lift") {
+      const d = reach(0.4, 1.6, 9);
+      const tilt = dx || 1;
+      frames = [
         { transform: "none" },
-      ],
-      { duration: 460, easing: "cubic-bezier(0.16, 1, 0.3, 1)" },
-    );
+        { transform: `translate(${dx * d}px, ${dy * d}px) rotate(${tilt * 7}deg)`, offset: 0.3 },
+        { transform: `translate(${dx * d * 0.85}px, ${dy * d * 0.85}px) rotate(${tilt * -4}deg)`, offset: 0.5 },
+        { transform: "none" },
+      ];
+      duration = 520;
+    } else if (motion === "press") {
+      const d = reach(0.12, 0.5, 2.4);
+      // A button goes in, whichever way it faces: down by default.
+      const px = dx * d;
+      const py = (dy || 1) * d;
+      frames = [{ transform: "none" }, { transform: `translate(${px}px, ${dx ? 0 : py}px) scale(0.96)`, offset: 0.22 }, { transform: "none" }];
+      duration = 260;
+    } else if (motion === "slide") {
+      const d = reach(0.32, 1.4, 8);
+      frames = [
+        { transform: "none" },
+        { transform: `translate(${dx * d}px, ${dy * d}px)`, offset: 0.35 },
+        { transform: `translate(${dx * d * 0.92}px, ${dy * d * 0.92}px)`, offset: 0.5 },
+        { transform: "none" },
+      ];
+      duration = 520;
+    } else if (motion === "spin") {
+      const turn = dir === "left" ? -360 : 360;
+      frames = [{ transform: "rotate(0deg)" }, { transform: `rotate(${turn}deg)` }];
+      duration = 560;
+    } else if (motion === "flip") {
+      // Hinged on the edge it moves away from.
+      const hingeX = dir === "left" ? x + w : dir === "right" ? x : x;
+      const hingeY = dir === "up" ? y + h : dir === "down" ? y : y + h;
+      origin = `${hingeX}px ${hingeY}px`;
+      const angle = dir === "up" || dir === "left" ? -30 : 30;
+      frames = [
+        { transform: "rotate(0deg)" },
+        { transform: `rotate(${angle}deg)`, offset: 0.3 },
+        { transform: `rotate(${angle * 0.8}deg)`, offset: 0.5 },
+        { transform: "rotate(0deg)" },
+      ];
+      duration = 540;
+    } else if (motion === "swing") {
+      origin = `${key.cx}px ${y}px`;
+      const first = dir === "left" ? 11 : -11;
+      frames = [
+        { transform: "rotate(0deg)" },
+        { transform: `rotate(${first}deg)`, offset: 0.22 },
+        { transform: `rotate(${-first * 0.65}deg)`, offset: 0.5 },
+        { transform: `rotate(${first * 0.3}deg)`, offset: 0.75 },
+        { transform: "rotate(0deg)" },
+      ];
+      duration = 640;
+    } else {
+      frames = [
+        { transform: "scale(1.05)" },
+        { transform: `translateX(${u * 0.22}px)`, offset: 0.25 },
+        { transform: `translateX(${-u * 0.16}px)`, offset: 0.5 },
+        { transform: `translateX(${u * 0.08}px)`, offset: 0.75 },
+        { transform: "none" },
+      ];
+      duration = 460;
+    }
+
+    const copy = this.lit.get(key);
+    for (const el of [...key.els, ...(copy ? [copy] : [])]) {
+      // Measured against the whole drawing, so every piece of the part turns about the same point.
+      el.style.transformBox = "view-box";
+      el.style.transformOrigin = origin;
+      el.animate(frames, { duration, easing: "cubic-bezier(0.16, 1, 0.3, 1)" });
+    }
   }
 
   /** Long or large parts sound low, like real strings, bars and pipes. Equal parts go left to right. */
@@ -286,6 +374,7 @@ export class Instrument {
       cx: box.x + box.width / 2,
       cy: box.y + box.height / 2,
       top: box.y,
+      box: { x: box.x, y: box.y, w: box.width, h: box.height },
     }));
   }
 
@@ -304,6 +393,7 @@ export class Instrument {
         cx: box.x + box.width / 2,
         cy: box.y + box.height / 2,
         top: box.y,
+        box: { x: box.x, y: box.y, w: box.width, h: box.height },
       }));
   }
 
@@ -525,6 +615,50 @@ export class Instrument {
     svg.addEventListener("pointerup", end);
     svg.addEventListener("pointerleave", end);
     svg.addEventListener("pointercancel", end);
+  }
+
+  /**
+   * Which part of the object plays a note of the band's song.
+   * Drums go by register: low voices to the biggest (lowest) parts, high ones to the smallest.
+   * Melody and harmony go to the nearest pitched part.
+   */
+  keyFor(role: Role, pitch: number): Key | undefined {
+    if (role === "rhythm") {
+      const pool = this.beats.length
+        ? [...this.beats].sort((a, b) => a.rate - b.rate)
+        : [...this.melody].sort((a, b) => a.midi - b.midi);
+      if (!pool.length) return undefined;
+      const register = DRUM_VOICES[pitch]?.register ?? "mid";
+      return pool[register === "low" ? 0 : register === "high" ? pool.length - 1 : Math.floor(pool.length / 2)];
+    }
+    return this.melody.length ? this.nearest(pitch) : this.beats[pitch % Math.max(1, this.beats.length)];
+  }
+
+  /**
+   * Play a note of the band's song with this object's own sound, at an exact time.
+   * Returns false when that sound has not arrived yet, so the caller can fall back to a synth.
+   */
+  playAt(role: Role, pitch: number, when: number, vel = 1): boolean {
+    const key = this.keyFor(role, pitch);
+    const running = key && this.voices.get(key.part);
+    if (!key || !running?.buffer) return false;
+    let rate: number;
+    if (role === "rhythm") {
+      const register = DRUM_VOICES[pitch]?.register ?? "mid";
+      // A pitched part standing in for a drum: low, middle and high versions of its one sound.
+      rate = key.kind === "hit" ? key.rate : register === "low" ? 0.5 : register === "high" ? 2 : 1;
+    } else if (key.kind === "pitched") {
+      rate = mtof(pitch + 12 * running.shift) / running.base;
+      while (rate < 0.3) rate *= 2; // a bass line stays recognisable rather than turning to mud
+      while (rate > 4) rate /= 2;
+    } else rate = key.rate;
+    this.engine.sampleAt(running.buffer, rate, 0.9 * Math.min(1, Math.max(0.2, vel)), when);
+    return true;
+  }
+
+  /** How many separate sounds the object has: its percussion parts, plus one for its melody part. */
+  get sounds(): number {
+    return this.beats.length + (this.melody.length ? 1 : 0);
   }
 
   /** Move a tune by whole octaves so it sits on this instrument's keys. */

@@ -1,4 +1,5 @@
 "use client";
+import type { Engine } from "./engine";
 import { DRUM_VOICES, LOOP_BEATS, type Role, type Track } from "./library";
 import { mtof } from "./notes";
 
@@ -9,6 +10,11 @@ export interface Part {
   role: Role;
   track: Track;
   muted?: boolean;
+  /**
+   * Plays a note with the object's own sound at an exact time. Returns false when that sound
+   * is not ready, and the synth below stands in.
+   */
+  sound?: (role: Role, pitch: number, when: number, vel: number) => boolean;
 }
 
 const TICK_MS = 25;
@@ -16,8 +22,8 @@ const LOOKAHEAD = 0.12;
 
 /**
  * Plays the band: every part loops over the same four bars, scheduled slightly ahead on the
- * audio clock so timing stays tight. Sounds are synthesized stand-ins until the objects'
- * own sounds are wired in.
+ * audio clock so timing stays tight. Each part plays through its object's own sounds; the
+ * synth here is the fallback while a sound loads or when there is no sound key.
  */
 export class Player {
   readonly ctx: AudioContext;
@@ -34,12 +40,16 @@ export class Player {
   /** Everything before this beat is scheduled. */
   private cursor = 0;
 
-  constructor() {
-    this.ctx = new AudioContext();
-    const squash = this.ctx.createDynamicsCompressor();
+  private shared: boolean;
+
+  /** With an engine, the band shares its clock and output, so the objects' sounds stay in time. */
+  constructor(engine?: Engine) {
+    this.shared = !!engine;
+    this.ctx = engine?.ctx ?? new AudioContext();
     this.out = this.ctx.createGain();
     this.out.gain.value = 0.8;
-    this.out.connect(squash).connect(this.ctx.destination);
+    if (engine) this.out.connect(engine.input);
+    else this.out.connect(this.ctx.createDynamicsCompressor()).connect(this.ctx.destination);
     // One second of white noise, shared by the snare and the hat.
     this.noise = this.ctx.createBuffer(1, this.ctx.sampleRate, this.ctx.sampleRate);
     const data = this.noise.getChannelData(0);
@@ -87,7 +97,7 @@ export class Player {
 
   close() {
     this.stop();
-    void this.ctx.close();
+    if (!this.shared) void this.ctx.close();
   }
 
   private tick() {
@@ -101,7 +111,7 @@ export class Player {
       for (let b = Math.ceil(from); b < until; b++) this.click(at(b), b % 4 === 0);
     }
 
-    for (const { id, role, track, muted } of this.parts) {
+    for (const { id, role, track, muted, sound } of this.parts) {
       if (muted) continue;
       for (let rep = Math.floor(from / LOOP_BEATS); rep * LOOP_BEATS < until; rep++) {
         for (const note of track.notes) {
@@ -113,6 +123,7 @@ export class Player {
             const report = this.onNote;
             setTimeout(() => report(id, role, note.pitch), Math.max(0, (when - this.ctx.currentTime) * 1000));
           }
+          if (sound?.(role, note.pitch, when, note.vel ?? 1)) continue;
           if (role === "rhythm") this.drum(note.pitch, when, note.vel ?? 1);
           else if (role === "bass") this.bass(note.pitch, when, length);
           else this.pluck(note.pitch, when, length);

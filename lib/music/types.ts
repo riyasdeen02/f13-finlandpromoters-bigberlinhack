@@ -13,7 +13,16 @@ export interface Voice {
   /** What it should sound like, for the sound generator. */
   sound: string;
   seconds: number;
+  /** How the part moves when it sounds, the way the real thing would. Missing: a short shake. */
+  motion?: Motion;
+  /** Which way it moves first. */
+  direction?: Direction;
 }
+
+export const MOTIONS = ["lift", "press", "slide", "spin", "flip", "swing", "shake"] as const;
+export type Motion = (typeof MOTIONS)[number];
+export const DIRECTIONS = ["up", "down", "left", "right"] as const;
+export type Direction = (typeof DIRECTIONS)[number];
 
 export interface Design {
   tagline: string;

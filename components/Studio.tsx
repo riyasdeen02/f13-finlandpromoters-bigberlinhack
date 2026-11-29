@@ -1,14 +1,16 @@
 "use client";
 
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { DrawError, draw } from "@/lib/espresso/client";
-import { BEATS, DRUM_VOICES, SONGS, type Pick, type Role, guessRole, resolvePick } from "@/lib/music/library";
+import { BEATS, LOOP_BEATS, SONGS, type Pick, type Role, type Track, guessRole, resolvePick } from "@/lib/music/library";
+import { harmonise } from "@/lib/music/harmony";
+import { beatboxToTrack, humToTrack } from "@/lib/music/take";
 import { buildInstrument } from "@/lib/music/build";
 import type { Instrument as Playable } from "@/lib/music/instrument";
 import { Engine } from "@/lib/music/engine";
 import { Player } from "@/lib/music/player";
 import { MAX_INSTRUMENTS } from "./arrangements";
-import { InstrumentPanel } from "./InstrumentPanel";
+import { InstrumentPanel, type TakeState } from "./InstrumentPanel";
 import { type Instrument, Stage } from "./Stage";
 import { Suggestions } from "./Suggestions";
 import { Transport } from "./Transport";
@@ -75,7 +77,13 @@ export default function Studio() {
   const [tracks, setTracks] = useState<BandTrack[]>([{ id: "track1", name: "Track 1", pick: null, bpm: 100, rhythmPreset: "" }]);
   const [activeTrackId, setActiveTrackId] = useState("track1");
   const [muted, setMuted] = useState<Record<string, boolean>>({});
-  // The transport. Sound is synthesized until the objects' own sounds are wired in.
+  // Takes recorded by voice, newest last, per band track, instrument and role. They replace
+  // that instrument's part of the song; undoing one brings back what was there before.
+  const [takes, setTakes] = useState<Record<string, Track[]>>({});
+  const [take, setTake] = useState<TakeState>({ phase: "idle", beat: 0 });
+  const [takeProblem, setTakeProblem] = useState("");
+  const stopTake = useRef<(() => void) | null>(null);
+  // The transport. Each part plays through its object's own sounds, with a synth as the fallback.
   const [playing, setPlaying] = useState(false);
   const [bpm, setBpm] = useState(100);
   const [metronome, setMetronome] = useState(false);
@@ -232,9 +240,28 @@ export default function Studio() {
   // Playback. Audio may only start after a tap, so the player is made on the first Play.
   const player = useRef<Player | null>(null);
   const position = useCallback(() => player.current?.position() ?? -1, []);
+  const takeKey = (id: string, role: Role) => `${activeTrack?.id}:${id}:${role}`;
+  const ownTake = (id: string, role: Role) => takes[takeKey(id, role)]?.at(-1);
+  // A hummed melody gets a harmony written for it, so the harmony instruments have something to play.
+  const hummed = items.map((item) => (roleOf(item) === "melody" ? ownTake(item.id, "melody") : undefined)).find(Boolean);
+  const harmony = useMemo(() => (hummed ? harmonise(hummed) : null), [hummed]);
+  const partFor = (id: string, role: Role): { track: Track; source: "take" | "harmony" | "song" } => {
+    const own = ownTake(id, role);
+    if (own) return { track: own, source: "take" };
+    if (role === "bass" && harmony) return { track: harmony, source: "harmony" };
+    return { track: resolvePick(pickForRole(role), role), source: "song" };
+  };
   const parts = items.map((item) => {
     const role = roleOf(item);
-    return { id: item.id, role, track: resolvePick(pickForRole(role), role), muted: !!muted[item.id] };
+    return {
+      id: item.id,
+      role,
+      track: partFor(item.id, role).track,
+      muted: !!muted[item.id],
+      // The object's own sound, once it has loaded; the player's synth stands in until then.
+      sound: (r: Role, pitch: number, when: number, vel: number) =>
+        playables.current.get(item.id)?.playAt(r, pitch, when, vel) ?? false,
+    };
   });
   useEffect(() => {
     player.current?.set(parts, bpm, metronome);
@@ -252,6 +279,7 @@ export default function Studio() {
   // Playing the drawings by hand, as on main: Gemini picks the playable parts and how they
   // sound; ElevenLabs makes the sounds when a key is set, otherwise a synth stands in.
   const engine = useRef<Engine | null>(null);
+  const getEngine = useCallback(() => (engine.current ??= new Engine()), []);
   const wired = useRef(new WeakSet<SVGSVGElement>());
   // Each drawing's playable parts, so the band's playback can show its notes on them.
   const playables = useRef(new Map<string, Playable>());
@@ -260,19 +288,8 @@ export default function Studio() {
   const showNote = useCallback((id: string, role: Role, pitch: number) => {
     const made = playables.current.get(id);
     if (!made) return;
-    if (role === "rhythm") {
-      // Drums go by register: low voices to the biggest (lowest) parts, high ones to the smallest.
-      const pool = made.beats.length
-        ? [...made.beats].sort((a, b) => a.rate - b.rate)
-        : [...made.melody].sort((a, b) => a.midi - b.midi);
-      if (!pool.length) return;
-      const register = DRUM_VOICES[pitch]?.register ?? "mid";
-      const at = register === "low" ? 0 : register === "high" ? pool.length - 1 : Math.floor(pool.length / 2);
-      made.show(pool[at]);
-    } else {
-      const key = made.melody.length ? made.nearest(pitch) : made.beats[pitch % Math.max(1, made.beats.length)];
-      if (key) made.show(key);
-    }
+    const key = made.keyFor(role, pitch);
+    if (key) made.show(key);
   }, []);
 
   const onDrawing = useCallback(
@@ -280,7 +297,7 @@ export default function Studio() {
       if (wired.current.has(el)) return;
       wired.current.add(el);
       const name = itemsRef.current.find((i) => i.id === id)?.name || "the object in the photo";
-      const sound = (engine.current ??= new Engine());
+      const sound = getEngine();
       el.addEventListener("pointerdown", () => sound.wake());
       const built = await buildInstrument(sound, el, name);
       if ("problem" in built || !el.isConnected) return;
@@ -288,12 +305,139 @@ export default function Studio() {
       playables.current.set(id, built.instrument);
       if (built.design.samples) for (const v of built.design.voices) void built.instrument.loadSound(v.part);
     },
-    [],
+    [getEngine],
   );
 
   // Spotlight-style add bar, opened from the add spot in the collage or Cmd/Ctrl+K.
   const spotlight = useRef<HTMLDialogElement>(null);
   const trackPicker = useRef<HTMLDialogElement>(null);
+
+  // The computer keyboard plays the instrument in the middle: the home row its melody part,
+  // the bottom row its percussion parts. Holding a key keeps a melody note sounding.
+  useEffect(() => {
+    const hero = () => (heroIdRef.current ? playables.current.get(heroIdRef.current) : undefined);
+    const down = (e: KeyboardEvent) => {
+      const typing = (e.target as HTMLElement | null)?.closest?.("input, textarea, select, [contenteditable]");
+      if (typing || e.repeat || e.metaKey || e.ctrlKey || e.altKey) return;
+      if (spotlight.current?.open || trackPicker.current?.open) return;
+      const key = hero()?.byLetter.get(e.key.toLowerCase());
+      if (!key) return;
+      getEngine().wake();
+      hero()?.press(key);
+    };
+    const up = (e: KeyboardEvent) => {
+      const key = hero()?.byLetter.get(e.key.toLowerCase());
+      if (key) hero()?.release(key);
+    };
+    const blur = () => hero()?.releaseAll();
+    window.addEventListener("keydown", down);
+    window.addEventListener("keyup", up);
+    window.addEventListener("blur", blur);
+    return () => {
+      window.removeEventListener("keydown", down);
+      window.removeEventListener("keyup", up);
+      window.removeEventListener("blur", blur);
+    };
+  }, [getEngine]);
+
+  /**
+   * Record one loop by voice for the instrument in the middle: a bar of count-in, then four
+   * bars at the tempo. Humming becomes a melody or harmony part; beatboxing becomes drums,
+   * split into as many bands as the object has sounds.
+   */
+  const recordTake = async () => {
+    if (stopTake.current) {
+      stopTake.current();
+      return;
+    }
+    const item = heroItem;
+    if (!item) return;
+    const role = roleOf(item);
+    const key = takeKey(item.id, role);
+    const tempo = bpm;
+    const bands = playables.current.get(item.id)?.sounds ?? 3;
+    setPlaying(false);
+    setTakeProblem("");
+    const sound = getEngine();
+    sound.wake();
+    let stream: MediaStream;
+    try {
+      // Noise suppression would treat a steady hum as noise and remove it.
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: true },
+      });
+    } catch {
+      setTakeProblem("The microphone is blocked. Allow it in the browser and try again.");
+      return;
+    }
+    const recorder = new MediaRecorder(stream);
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+
+    const spb = 60 / tempo;
+    recorder.start();
+    const recordedFrom = sound.ctx.currentTime;
+    const countFrom = recordedFrom + 0.12;
+    for (let i = 0; i < 4; i++) sound.click(countFrom + i * spb, i === 0);
+    const loopFrom = countFrom + 4 * spb;
+    const loopTo = loopFrom + LOOP_BEATS * spb;
+    let cancelled = false;
+
+    const finish = (cancel = false) => {
+      cancelled = cancel;
+      clearInterval(watch);
+      stopTake.current = null;
+      if (recorder.state !== "inactive") recorder.stop();
+      stream.getTracks().forEach((t) => t.stop());
+    };
+    const watch = setInterval(() => {
+      const now = sound.ctx.currentTime;
+      if (now < loopFrom) setTake({ phase: "count", beat: Math.max(0, Math.floor((now - countFrom) / spb)) });
+      else if (now < loopTo + 0.25) setTake({ phase: "recording", beat: Math.min(LOOP_BEATS - 1, Math.floor((now - loopFrom) / spb)) });
+      else finish();
+    }, 40);
+    stopTake.current = () => finish(true);
+    setTake({ phase: "count", beat: 0 });
+
+    recorder.onstop = async () => {
+      if (cancelled) {
+        setTake({ phase: "idle", beat: 0 });
+        return;
+      }
+      setTake({ phase: "working", beat: 0 });
+      let track: Track | null = null;
+      try {
+        const audio = await sound.ctx.decodeAudioData(await new Blob(chunks, { type: recorder.mimeType }).arrayBuffer());
+        // Only the loop itself: the count-in before it is cut away.
+        const from = Math.max(0, Math.floor((loopFrom - recordedFrom) * audio.sampleRate));
+        const samples = audio.getChannelData(0).subarray(from, from + Math.ceil((LOOP_BEATS * spb + 0.3) * audio.sampleRate));
+        track =
+          role === "rhythm"
+            ? beatboxToTrack(samples, audio.sampleRate, tempo, bands)
+            : humToTrack(samples, audio.sampleRate, tempo, role);
+      } catch {
+        track = null;
+      }
+      setTake({ phase: "idle", beat: 0 });
+      if (!track) {
+        setTakeProblem(role === "rhythm" ? "No beat was heard. Beatbox louder, close to the microphone." : "No tune was heard. Hum \"la la la\" a little louder.");
+        return;
+      }
+      const made = track;
+      setTakes((all) => ({ ...all, [key]: [...(all[key] ?? []), made] }));
+      // Play it straight back, with the rest of the band.
+      player.current ??= new Player(sound);
+      player.current.onNote = showNote;
+      setPlaying(true);
+    };
+  };
+  useEffect(() => () => stopTake.current?.(), []);
+
+  const undoTake = () => {
+    if (!heroItem) return;
+    const key = takeKey(heroItem.id, roleOf(heroItem));
+    setTakes((all) => ({ ...all, [key]: (all[key] ?? []).slice(0, -1) }));
+  };
 
   /** A new empty track at the current tempo: notes come later from recording or a beat. */
   const addBlankTrack = () => {
@@ -402,9 +546,10 @@ export default function Studio() {
             metronome={metronome}
             onPlay={() => {
               // Make and wake the audio inside the click, where browsers allow it.
-              player.current ??= new Player();
+              // The band shares the engine's clock and output, so the objects' sounds stay in time.
+              player.current ??= new Player(getEngine());
               player.current.onNote = showNote;
-              void player.current.ctx.resume();
+              getEngine().wake();
               setPlaying((p) => !p);
             }}
             onBpm={setTrackBpm}
@@ -447,12 +592,18 @@ export default function Studio() {
           {heroItem &&
             (() => {
               const role = roleOf(heroItem);
+              const part = partFor(heroItem.id, role);
               return (
                 <InstrumentPanel
                   key={heroItem.id}
                   name={heroItem.name}
                   role={role}
-                  track={resolvePick(pickForRole(role), role)}
+                  track={part.track}
+                  source={part.source}
+                  take={take}
+                  takeProblem={takeProblem}
+                  onRecord={recordTake}
+                  onUndo={ownTake(heroItem.id, role) ? undoTake : undefined}
                   onRole={(next) => setRoles((all) => ({ ...all, [heroItem.id]: next }))}
                   rhythmPreset={activeTrack?.rhythmPreset ?? ""}
                   onRhythmPreset={setTrackRhythm}

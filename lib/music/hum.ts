@@ -86,11 +86,37 @@ interface Heard {
   pitch: number;
 }
 
+/** One sung note: when it starts and ends, in seconds from the start of the recording, and its pitch. */
+export interface SungNote {
+  start: number;
+  end: number;
+  midi: number;
+}
+
+/**
+ * The notes in a recording with their real timing (steps 1 to 4 above), for when the beat is
+ * already known, as in a loop recorded against a count-in.
+ */
+export function hearNotes(samples: Float32Array, sampleRate: number): SungNote[] {
+  return listen(samples, sampleRate).map((n) => ({
+    start: (n.start * FRAME_MS) / 1000,
+    end: (n.end * FRAME_MS) / 1000,
+    midi: n.midi,
+  }));
+}
+
 export function analyseHum(samples: Float32Array, sampleRate: number): Tune | null {
+  const notes = listen(samples, sampleRate);
+  if (notes.length < 2) return null;
+  return toTune(notes);
+}
+
+/** Steps 1 to 4: notes with start and end counted in 10 ms frames. */
+function listen(samples: Float32Array, sampleRate: number): (Heard & { midi: number })[] {
   const { data, rate } = shrink(samples, sampleRate);
   const hop = Math.round((rate * FRAME_MS) / 1000);
   const count = Math.floor((data.length - WINDOW - Math.floor(rate / MIN_HZ) - 2) / hop);
-  if (count < 20) return null;
+  if (count < 20) return [];
 
   // 1. Loudness and pitch, every 10 ms.
   const loud = new Float32Array(count);
@@ -102,7 +128,7 @@ export function analyseHum(samples: Float32Array, sampleRate: number): Tune | nu
   const all = [...loud];
   const floor = percentile(all, 0.1);
   const top = percentile(all, 0.95);
-  if (top < 0.003) return null;
+  if (top < 0.003) return [];
   // Without pauses there is no quiet stretch to measure, so the gate never rises past a third of the loud level.
   const gate = Math.min(Math.max(floor * 2.5, top * 0.07), top * 0.35);
 
@@ -115,7 +141,7 @@ export function analyseHum(samples: Float32Array, sampleRate: number): Tune | nu
 
   // 2. Repair octave slips, then smooth single-frame glitches.
   const voiced = pitch.filter((p): p is number => p !== null);
-  if (voiced.length < 12) return null;
+  if (voiced.length < 12) return [];
   const centre = median(voiced);
   for (let f = 0; f < count; f++) {
     let p = pitch[f];
@@ -196,7 +222,7 @@ export function analyseHum(samples: Float32Array, sampleRate: number): Tune | nu
     }
   }
   close(count);
-  if (heard.length < 2) return null;
+  if (heard.length < 1) return [];
 
   // 4. Remove the singer's own tuning (how far from piano pitch they sit, on average).
   let x = 0;
@@ -208,8 +234,11 @@ export function analyseHum(samples: Float32Array, sampleRate: number): Tune | nu
     y += Math.sin(off) * weight;
   }
   const tuning = Math.atan2(y, x) / (2 * Math.PI);
-  const notes = heard.map((n) => ({ ...n, midi: Math.round(n.pitch - tuning) }));
+  return heard.map((n) => ({ ...n, midi: Math.round(n.pitch - tuning) }));
+}
 
+/** Step 5: estimate the beat from the gaps between note starts and snap lengths to it. */
+function toTune(notes: (Heard & { midi: number })[]): Tune {
   // 5. Find the beat that the gaps between note starts fit best.
   const gaps = notes.slice(1).map((n, i) => (n.start - notes[i].start) * FRAME_MS);
   let beat = 500;

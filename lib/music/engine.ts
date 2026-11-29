@@ -60,6 +60,35 @@ export class Engine {
     return out;
   }
 
+  /** Where other players send their sound, so everything shares one clock and one output. */
+  get input(): AudioNode {
+    return this.out;
+  }
+
+  /** Play a recorded sound at an exact time on the audio clock, for the band's loop. */
+  sampleAt(buffer: AudioBuffer, rate: number, gain: number, when: number) {
+    const src = this.ctx.createBufferSource();
+    const amp = this.ctx.createGain();
+    src.buffer = buffer;
+    src.playbackRate.value = rate;
+    amp.gain.value = gain;
+    src.connect(amp).connect(this.out);
+    src.start(when);
+  }
+
+  /** A count-in tick at an exact time, higher on the first beat. */
+  click(when: number, accent = false) {
+    const osc = this.ctx.createOscillator();
+    const amp = this.ctx.createGain();
+    osc.type = "square";
+    osc.frequency.value = accent ? 1600 : 1000;
+    amp.gain.setValueAtTime(0.14, when);
+    amp.gain.exponentialRampToValueAtTime(0.001, when + 0.03);
+    osc.connect(amp).connect(this.out);
+    osc.start(when);
+    osc.stop(when + 0.04);
+  }
+
   /** Play a recorded sound, faster or slower to change its pitch. */
   sample(buffer: AudioBuffer, rate = 1, gain = 1) {
     if (this.live > 24) return;
