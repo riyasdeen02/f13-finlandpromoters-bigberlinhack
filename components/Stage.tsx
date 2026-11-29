@@ -47,7 +47,7 @@ function Drawing({ svg, photo, isHero, onPlayable }: { svg: string; photo?: stri
         onReady={onReady}
       />
       {photo && (
-        <svg viewBox={view} aria-hidden className="photo-reference pointer-events-none absolute inset-0 size-full p-[5%] transition-opacity">
+        <svg viewBox={view} aria-hidden className="photo-reference pointer-events-none absolute inset-0 size-full p-[5%] mix-blend-multiply transition-opacity">
           <image href={photo} width="100%" height="100%" preserveAspectRatio="none" style={{ opacity: isHero ? 0 : 1 }} />
         </svg>
       )}
@@ -59,17 +59,19 @@ function Drawing({ svg, photo, isHero, onPlayable }: { svg: string; photo?: stri
 function Face({ item, isHero, onPlayable }: { item: Instrument; isHero: boolean; onPlayable?: (el: SVGSVGElement) => void }) {
   if (item.svg) return <Drawing svg={item.svg} photo={item.photo} isHero={isHero} onPlayable={onPlayable} />;
   return (
-    <div className="relative flex size-full items-center justify-center border border-press-black">
+    <div className="relative flex size-full items-center justify-center overflow-hidden rounded-[32px] border border-carbon bg-paper-white">
       {item.snapshot && (
         // eslint-disable-next-line @next/next/no-img-element -- local blob preview
-        <img src={item.snapshot} alt="" draggable={false} className="absolute inset-0 size-full object-cover opacity-60 grayscale" />
+        <img src={item.snapshot} alt="" draggable={false} className="absolute inset-0 size-full object-cover opacity-50 grayscale" />
       )}
-      <span className="relative px-[6%] text-center text-[min(2rem,12cqi)] leading-tight">{item.name}</span>
-      <span
-        className={`absolute bottom-[4%] left-[5%] font-times text-caption ${item.status === "failed" ? "text-tomo-red" : "animate-pulse"}`}
-      >
-        {STATUS_TEXT[item.status]}
-      </span>
+      <span className="relative px-[8%] text-center font-display text-[min(2rem,12cqi)] uppercase leading-[0.8]">{item.name}</span>
+      {STATUS_TEXT[item.status] && (
+        <span
+          className={`sticker absolute bottom-[6%] left-1/2 -translate-x-1/2 ${item.status === "failed" ? "bg-ember" : "animate-pulse bg-sunburst"}`}
+        >
+          {STATUS_TEXT[item.status]}
+        </span>
+      )}
     </div>
   );
 }
@@ -152,7 +154,7 @@ export function Stage({
                   onClick={() => onHero(item.id)}
                   aria-pressed={isHero}
                   aria-label={item.name || "Instrument"}
-                  className="block size-full cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-press-black"
+                  className="block size-full cursor-pointer rounded-[32px] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-carbon"
                 >
                   <Face item={item} isHero={isHero} onPlayable={onDrawing && ((el) => onDrawing(item.id, el))} />
                 </button>
@@ -168,17 +170,17 @@ export function Stage({
           <div
             role="group"
             aria-label="Instrument controls"
-            className="absolute z-30 flex -translate-x-1/2 gap-2"
+            className="absolute z-30 flex -translate-x-1/2 gap-1.5"
             style={{ left: heroSlot.x, top: Math.max(0, heroSlot.y - heroSlot.side / 2 - 42) }}
           >
-            <button type="button" aria-pressed={!!muted?.[heroId]} onClick={() => onMute(heroId)} className="border-2 border-press-black bg-paper-white px-3 py-1 text-sm hover:bg-press-black hover:text-paper-white">
+            <button type="button" aria-pressed={!!muted?.[heroId]} onClick={() => onMute(heroId)} className="pill aria-pressed:bg-sunburst aria-pressed:text-carbon">
               {muted?.[heroId] ? "Muted" : "Mute"}
             </button>
-            <button type="button" onClick={() => onSubstitute(heroId)} className="border-2 border-press-black bg-paper-white px-3 py-1 text-sm hover:bg-press-black hover:text-paper-white">
+            <button type="button" onClick={() => onSubstitute(heroId)} className="pill">
               Substitute
             </button>
             {canRestore?.[heroId] && onRestore && (
-              <button type="button" onClick={() => onRestore(heroId)} className="border-2 border-press-black bg-paper-white px-3 py-1 text-sm hover:bg-press-black hover:text-paper-white">
+              <button type="button" onClick={() => onRestore(heroId)} className="pill hover:bg-mint-pop">
                 Switch back
               </button>
             )}
@@ -191,14 +193,14 @@ export function Stage({
           aria-label="Add an instrument"
           aria-haspopup="dialog"
           onClick={onAdd}
-          className="instrument absolute top-0 left-0 flex items-center justify-center border-2 border-press-black hover:bg-press-black hover:text-paper-white focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-press-black"
+          className="instrument absolute top-0 left-0 flex items-center justify-center rounded-[32px] border border-carbon bg-lavender text-carbon hover:bg-sunburst focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-carbon"
           style={{
             width: addSlot.side,
             height: addSlot.side,
             transform: `translate(${addSlot.x - addSlot.side / 2}px, ${addSlot.y - addSlot.side / 2}px) rotate(${addSlot.turn}deg)`,
           }}
         >
-          <svg viewBox="0 0 24 24" aria-hidden="true" className="size-8 stroke-current" strokeWidth={1.5}>
+          <svg viewBox="0 0 24 24" aria-hidden="true" className="size-10 stroke-current" strokeWidth={2} strokeLinecap="round">
             <path d="M12 4v16M4 12h16" />
           </svg>
         </button>

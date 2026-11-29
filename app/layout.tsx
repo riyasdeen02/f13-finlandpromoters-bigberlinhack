@@ -1,11 +1,19 @@
 import type { Metadata } from "next";
-import { DM_Serif_Display } from "next/font/google";
+import { Bowlby_One, Figtree } from "next/font/google";
 import "./globals.css";
 
-const display = DM_Serif_Display({
+/* Lateral (display) substitute. */
+const display = Bowlby_One({
   subsets: ["latin"],
   weight: "400",
-  variable: "--font-dm-serif",
+  variable: "--font-bowlby",
+});
+
+/* Aeonik Pro (UI and body) substitute. */
+const sans = Figtree({
+  subsets: ["latin"],
+  weight: ["500", "700"],
+  variable: "--font-figtree",
 });
 
 export const metadata: Metadata = {
@@ -14,7 +22,7 @@ export const metadata: Metadata = {
 
 export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
-    <html lang="en" className={display.variable}>
+    <html lang="en" className={`${display.variable} ${sans.variable}`}>
       <body>{children}</body>
     </html>
   );

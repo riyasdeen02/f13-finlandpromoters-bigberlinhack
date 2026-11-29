@@ -59,11 +59,11 @@ export function TempoScrubber({ bpm, onBpm }: { bpm: number; onBpm: (bpm: number
         else return;
         e.preventDefault();
       }}
-      className="relative flex h-8 w-32 cursor-ew-resize touch-none flex-col items-center justify-start overflow-hidden border-2 border-press-black select-none sm:h-[37px] sm:w-40 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-press-black"
+      className="field relative flex h-10 w-36 cursor-ew-resize touch-none flex-col items-center justify-start overflow-hidden select-none sm:w-40"
     >
-      <span className="relative z-10 flex items-baseline gap-1 pt-px leading-none">
-        <span className="text-base tabular-nums sm:text-xl">{bpm}</span>
-        <span className="font-times text-[10px]">BPM</span>
+      <span className="relative z-10 flex items-baseline gap-1 pt-1 leading-none">
+        <span className="font-display text-lg tabular-nums">{bpm}</span>
+        <span className="text-[10px] font-bold tracking-[0.032em]">BPM</span>
       </span>
       {/* The ruler: a tick per BPM, taller every 5 and 10, sliding under the centre marker. */}
       <span
@@ -76,13 +76,13 @@ export function TempoScrubber({ bpm, onBpm }: { bpm: number; onBpm: (bpm: number
           return (
             <span
               key={v}
-              className="shrink-0 border-l border-press-black"
+              className="shrink-0 border-l border-carbon"
               style={{ width: PX, height: v % 10 === 0 ? 10 : v % 5 === 0 ? 6 : 3, opacity: v % 10 === 0 ? 1 : 0.45 }}
             />
           );
         })}
       </span>
-      <span aria-hidden="true" className="absolute bottom-0 left-1/2 h-3 w-0.5 -translate-x-1/2 bg-tomo-red" />
+      <span aria-hidden="true" className="absolute bottom-0 left-1/2 h-3.5 w-[3px] -translate-x-1/2 rounded-full bg-ember" />
     </div>
   );
 }

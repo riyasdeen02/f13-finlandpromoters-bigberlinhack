@@ -10,7 +10,14 @@ const PROMPT: Record<Role, string> = {
   bass: "Hum the harmony over one loop.",
 };
 
-/** A 2px-bordered label button; reverse type when on. */
+/** Each role, when picked, wears its own sticker colour. */
+const TONE: Record<Role, string> = {
+  rhythm: "aria-pressed:bg-ember",
+  melody: "aria-pressed:bg-lavender",
+  bass: "aria-pressed:bg-mint-pop",
+};
+
+/** An outlined pill label button; filled when on. */
 function Chip({
   on,
   children,
@@ -21,9 +28,7 @@ function Chip({
     <button
       type="button"
       aria-pressed={on}
-      className={`border-2 border-press-black px-13 py-1 text-xl leading-tight whitespace-nowrap ${
-        on ? "bg-press-black text-paper-white" : "hover:bg-press-black hover:text-paper-white"
-      } ${className}`}
+      className={`pill ${className}`}
       {...props}
     >
       {children}
@@ -35,19 +40,17 @@ function Chip({
 function Take({ role }: { role: Role }) {
   const [recording, setRecording] = useState(false);
   return (
-    <div className="flex flex-wrap items-center gap-13">
+    <div className="flex flex-wrap items-center gap-3">
       <button
         type="button"
         aria-pressed={recording}
         onClick={() => setRecording((r) => !r)}
-        className={`flex items-center gap-6 border-2 border-press-black px-13 py-1 text-xl leading-tight ${
-          recording ? "bg-press-black text-paper-white" : "hover:bg-press-black hover:text-paper-white"
-        }`}
+        className="pill"
       >
-        <span aria-hidden="true" className={`size-3 bg-tomo-red ${recording ? "animate-pulse" : ""}`} />
+        <span aria-hidden="true" className={`size-2.5 rounded-full bg-ember ${recording ? "animate-pulse" : ""}`} />
         {recording ? "Stop" : "Record"}
       </button>
-      <span className="font-times text-caption">{PROMPT[role]}</span>
+      <span className="text-caption">{PROMPT[role]}</span>
     </div>
   );
 }
@@ -72,13 +75,13 @@ export function InstrumentPanel({
   onRhythmPreset: (preset: string) => void;
 }) {
   return (
-    <section aria-label={`${name || "Instrument"} track`} className="mx-auto flex w-full max-w-3xl shrink-0 flex-col gap-13 pt-13 pb-[max(13px,env(safe-area-inset-bottom))]">
-      <div className="flex flex-wrap items-center justify-between gap-13">
-        <h2 className="min-w-0 truncate text-subheading leading-none">{name || "…"}</h2>
-        <div className="flex flex-wrap items-center gap-6">
-          <div role="group" aria-label="Role in the band" className="flex gap-6">
+    <section aria-label={`${name || "Instrument"} track`} className="mx-auto mb-[max(12px,env(safe-area-inset-bottom))] flex w-full max-w-3xl shrink-0 flex-col gap-3 rounded-[30px] border border-carbon bg-paper-white p-3 sm:p-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 className="min-w-0 truncate py-1 font-display text-subheading uppercase leading-[0.8] sm:text-heading-sm sm:leading-[0.8]">{name || "…"}</h2>
+        <div className="flex flex-wrap items-center gap-1.5">
+          <div role="group" aria-label="Role in the band" className="flex gap-1.5">
             {ROLES.map((r) => (
-              <Chip key={r.id} on={role === r.id} onClick={() => onRole(r.id)}>
+              <Chip key={r.id} on={role === r.id} onClick={() => onRole(r.id)} className={`${TONE[r.id]} aria-pressed:text-carbon`}>
                 {r.label}
               </Chip>
             ))}
@@ -86,17 +89,17 @@ export function InstrumentPanel({
         </div>
       </div>
       {/* The track, with what writes into it right above: this instrument's own take, or the band's song. */}
-      <div className="flex flex-col gap-6">
-        <div className="flex flex-wrap items-center justify-between gap-x-13 gap-y-6">
+      <div className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
           <Take key={role} role={role} />
           {role === "rhythm" && (
-            <label className="flex items-center gap-2 text-caption">
+            <label className="flex items-center gap-2 text-caption font-bold">
               Rhythm preset
               <select
                 aria-label="Rhythm preset"
                 value={rhythmPreset}
                 onChange={(event) => onRhythmPreset(event.target.value)}
-                className="max-w-40 border-2 border-press-black bg-paper-white px-2 py-1 text-sm"
+                className="field min-h-9 max-w-44 cursor-pointer px-3 py-1.5 text-sm font-bold"
               >
                 <option value="">Song rhythm</option>
                 {BEATS.map((beat) => <option key={beat.id} value={beat.id}>{beat.name} · {beat.bpm} BPM</option>)}

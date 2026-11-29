@@ -21,14 +21,14 @@ export function LoopNotes({ track, minHeight = 4 }: { track: Track; minHeight?: 
       {Array.from({ length: beats - 1 }, (_, i) => (
         <span
           key={i}
-          className={`absolute inset-y-0 w-px ${(i + 1) % 4 === 0 ? "bg-press-black/40" : "bg-press-black/10"}`}
+          className={`absolute inset-y-0 w-px ${(i + 1) % 4 === 0 ? "bg-carbon/45" : "bg-carbon/10"}`}
           style={{ left: pct((i + 1) / beats) }}
         />
       ))}
       {track.notes.map((n, i) => (
         <span
           key={i}
-          className="absolute bg-press-black"
+          className="absolute rounded-[2px] bg-voltage-violet"
           style={{
             // Ghost notes are drawn faint, accents solid.
             opacity: n.vel === undefined ? 1 : 0.25 + 0.75 * n.vel,
@@ -49,9 +49,9 @@ export function LoopNotes({ track, minHeight = 4 }: { track: Track; minHeight?: 
  */
 export function TrackLane({ track }: { track: Track }) {
   return (
-    <div className="flex border-2 border-press-black">
+    <div className="flex overflow-hidden rounded-[20px] border border-carbon bg-paper-white">
       {track.kind === "drums" && track.notes.length > 0 && (
-        <div className="flex flex-col border-r-2 border-press-black px-6 font-times text-[11px] leading-none">
+        <div className="flex flex-col border-r border-carbon bg-lavender px-2 py-1 text-[11px] font-bold leading-none">
           {usedVoices(track).map((v) => (
             <span key={v} className="flex flex-1 items-center whitespace-nowrap">
               {DRUM_VOICES[v].label}
@@ -67,7 +67,7 @@ export function TrackLane({ track }: { track: Track }) {
       >
         <LoopNotes track={track} />
         {track.notes.length === 0 && (
-          <span className="absolute inset-0 flex items-center justify-center font-times text-caption text-press-black/60">
+          <span className="absolute inset-0 flex items-center justify-center text-caption font-bold text-carbon/70">
             Record, or pick a song
           </span>
         )}

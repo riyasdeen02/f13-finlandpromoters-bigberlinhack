@@ -290,10 +290,10 @@ export default function Studio() {
 
   /** The text field and camera button; big in the middle when empty, and inside the spotlight later. */
   const addForm = (inDialog: boolean) => (
-    <div data-add className={`flex w-full flex-col gap-6 ${inDialog ? "" : "max-w-xl"}`}>
+    <div data-add className={`flex w-full flex-col gap-4 ${inDialog ? "" : "max-w-xl"}`}>
       <label
         htmlFor={inDialog ? "thing-more" : "thing"}
-        className={inDialog ? "text-subheading leading-none" : "text-[clamp(40px,9vw,64px)] leading-none tracking-[-0.02em]"}
+        className={`font-display uppercase leading-[0.8] tracking-normal ${inDialog ? "text-heading-sm" : "text-[clamp(44px,12vw,92px)]"}`}
       >
         {inDialog && substituteId ? "Substitute instrument" : "Add an instrument"}
       </label>
@@ -309,7 +309,7 @@ export default function Studio() {
             } else addByName(thing);
             spotlight.current?.close();
           }}
-          className={`flex w-full border-2 border-press-black ${inDialog ? "paper" : ""}`}
+          className="flex w-full items-center gap-1 rounded-full border border-carbon bg-paper-white p-1.5 focus-within:outline-2 focus-within:outline-offset-[3px] focus-within:outline-carbon"
         >
           <input
             id={inDialog ? "thing-more" : "thing"}
@@ -326,7 +326,7 @@ export default function Studio() {
                   ?.focus();
               }
             }}
-            className="min-w-0 flex-1 bg-transparent px-13 py-6 text-subheading leading-tight outline-none"
+            className="min-w-0 flex-1 bg-transparent py-1.5 pl-4 text-subheading leading-tight font-medium outline-none"
           />
           <button
             type="button"
@@ -335,7 +335,7 @@ export default function Studio() {
               spotlight.current?.close();
               file.current?.click();
             }}
-            className="flex w-16 shrink-0 items-center justify-center border-l-2 border-press-black hover:bg-press-black hover:text-paper-white"
+            className="pill size-12 shrink-0 p-0 hover:bg-sunburst"
           >
             <CameraIcon />
           </button>
@@ -394,7 +394,7 @@ export default function Studio() {
             canRestore={Object.fromEntries(Object.entries(previous).map(([id, stack]) => [id, stack.length > 0]))}
             onRestore={restorePrevious}
           />
-          <div className="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-2 overflow-x-auto py-2" role="tablist" aria-label="Band tracks">
+          <div className="mx-auto flex w-full max-w-3xl shrink-0 items-center gap-1.5 overflow-x-auto px-1 py-2" role="tablist" aria-label="Band tracks">
             {tracks.map((track) => (
               <button
                 key={track.id}
@@ -402,12 +402,12 @@ export default function Studio() {
                 role="tab"
                 aria-selected={activeTrackId === track.id}
                 onClick={() => { setActiveTrackId(track.id); setBpm(track.bpm); }}
-                className={`shrink-0 border-2 border-press-black px-3 py-1 text-sm ${activeTrackId === track.id ? "bg-press-black text-paper-white" : "hover:bg-press-black hover:text-paper-white"}`}
+                className="pill shrink-0"
               >
                 {track.name}
               </button>
             ))}
-            <button type="button" onClick={() => trackPicker.current?.showModal()} className="shrink-0 border-2 border-press-black px-3 py-1 text-sm hover:bg-press-black hover:text-paper-white">
+            <button type="button" onClick={() => trackPicker.current?.showModal()} className="pill shrink-0 border-dashed bg-transparent hover:bg-mint-pop">
               + Track
             </button>
           </div>
@@ -429,20 +429,20 @@ export default function Studio() {
         </>
       )}
 
-      <dialog ref={trackPicker} aria-label="Find a song" className="spotlight fixed top-1/2 left-1/2 m-0 w-[min(36rem,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 bg-paper-white p-4 text-press-black">
+      <dialog ref={trackPicker} aria-label="Find a song" className="spotlight fixed top-1/2 left-1/2 m-0 w-[min(36rem,calc(100vw-32px))] -translate-x-1/2 -translate-y-1/2 rounded-[30px] border border-carbon bg-paper-white p-6 text-carbon">
         <form className="flex flex-col gap-4" onSubmit={(event) => event.preventDefault()}>
-          <h2 className="text-subheading leading-none">What song do you want?</h2>
+          <h2 className="font-display text-heading-sm uppercase leading-[0.8]">What song do you want?</h2>
           <label htmlFor="song-search" className="sr-only">Search for a song</label>
           <input
             id="song-search"
             type="search"
             placeholder="Song title or artist"
-            className="w-full border-2 border-press-black bg-transparent px-3 py-2 text-xl outline-none placeholder:text-press-black/55 focus-visible:outline-2 focus-visible:outline-offset-2"
+            className="field w-full px-4 py-2.5 text-body-lg"
           />
-          <p className="font-times text-caption">Song search is not connected yet.</p>
+          <p className="text-caption">Song search is not connected yet.</p>
           <div className="flex items-center gap-4">
-            <button type="submit" disabled className="border-2 border-press-black px-3 py-1 text-sm opacity-50">Search</button>
-            <button type="button" onClick={() => trackPicker.current?.close()} className="text-caption underline underline-offset-2">Cancel</button>
+            <button type="submit" disabled className="pill">Search</button>
+            <button type="button" onClick={() => trackPicker.current?.close()} className="min-h-6 px-1 text-caption font-bold underline decoration-1 underline-offset-4 hover:decoration-2">Cancel</button>
           </div>
         </form>
       </dialog>
@@ -457,7 +457,7 @@ export default function Studio() {
             setSubstituteId(null);
           }
         }}
-        className="spotlight fixed top-[22dvh] left-1/2 m-0 w-[min(36rem,calc(100vw-32px))] -translate-x-1/2 bg-transparent p-0 text-press-black"
+        className="spotlight fixed top-[22dvh] left-1/2 m-0 w-[min(36rem,calc(100vw-32px))] -translate-x-1/2 overflow-visible bg-transparent p-0 text-carbon"
       >
         {addForm(true)}
       </dialog>

@@ -7,7 +7,7 @@ import { TempoScrubber } from "./TempoScrubber";
 function PlayIcon({ playing }: { playing: boolean }) {
   return (
     <svg viewBox="0 0 16 16" aria-hidden="true" className="size-4 fill-current">
-      {playing ? <rect x="3" y="3" width="10" height="10" /> : <path d="M4 2.5v11l9-5.5z" />}
+      {playing ? <rect x="3" y="3" width="10" height="10" rx="2" /> : <path d="M4.5 2.8v10.4c0 .6.6.9 1.1.6l8-5.2c.4-.3.4-.9 0-1.2l-8-5.2c-.5-.3-1.1 0-1.1.6z" />}
     </svg>
   );
 }
@@ -51,17 +51,17 @@ function StepCounter({ playing, position }: { playing: boolean; position: () => 
       aria-valuemax={beats}
       aria-valuenow={step + 1}
       aria-valuetext={`Bar ${Math.floor(step / 4) + 1}, beat ${(step % 4) + 1}`}
-      className="flex min-w-0 basis-full items-center gap-6 sm:basis-auto sm:flex-1"
+      className="flex min-w-0 basis-full items-center gap-2 sm:basis-auto sm:flex-1"
     >
       {Array.from({ length: LOOP_BARS }, (_, bar) => (
-        <div key={bar} className="flex flex-1 gap-0.5">
+        <div key={bar} className="flex flex-1 gap-[3px]">
           {Array.from({ length: 4 }, (_, beat) => {
             const i = bar * 4 + beat;
             const now = playing && i === step;
             return (
               <span
                 key={beat}
-                className={`h-1 flex-1 ${now ? "bg-tomo-red" : beat === 0 ? "bg-press-black/50" : "bg-press-black/20"}`}
+                className={`h-1.5 flex-1 rounded-full ${now ? "bg-ember" : beat === 0 ? "bg-carbon/60" : "bg-carbon/25"}`}
               />
             );
           })}
@@ -91,14 +91,12 @@ export function Transport({
   position: () => number;
 }) {
   return (
-    <header className="mx-auto flex w-full max-w-3xl shrink-0 flex-wrap items-center justify-center gap-6 sm:flex-nowrap sm:gap-13 pt-[max(13px,env(safe-area-inset-top))] pb-13">
+    <header className="mx-auto flex w-full max-w-3xl shrink-0 flex-wrap items-center justify-center gap-2 pt-[max(12px,env(safe-area-inset-top))] pb-3 sm:flex-nowrap sm:gap-3">
       <button
         type="button"
         aria-pressed={playing}
         onClick={onPlay}
-        className={`flex items-center justify-center gap-6 border-2 border-press-black px-13 py-1 text-base leading-tight sm:min-w-28 sm:text-xl ${
-          playing ? "bg-press-black text-paper-white" : "hover:bg-press-black hover:text-paper-white"
-        }`}
+        className="pill pill-cta min-h-10 px-4 sm:min-w-28 aria-pressed:bg-ember aria-pressed:text-carbon"
       >
         <PlayIcon playing={playing} />
         {playing ? "Stop" : "Play"}
@@ -112,9 +110,7 @@ export function Transport({
         onClick={onMetronome}
         aria-label="Metronome"
         title="Metronome"
-        className={`flex size-8 items-center justify-center border-2 border-press-black sm:size-[37px] ${
-          metronome ? "bg-press-black text-paper-white" : "hover:bg-press-black hover:text-paper-white"
-        }`}
+        className="pill size-10 min-h-0 p-0 aria-pressed:bg-sunburst aria-pressed:text-carbon"
       >
         <MetronomeIcon />
       </button>

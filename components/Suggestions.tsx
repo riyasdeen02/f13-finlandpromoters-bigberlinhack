@@ -59,14 +59,14 @@ export function Suggestions({
   };
 
   return (
-    <ul aria-label="Suggestions" className="paper border-2 border-t-0 border-press-black">
+    <ul aria-label="Suggestions" className="mt-2 rounded-[20px] border border-carbon bg-paper-white p-1.5">
       {ideas.map((idea) => (
         <li key={idea.name}>
           <button
             type="button"
             onClick={() => onPick(idea.name)}
             onKeyDown={move}
-            className="block w-full px-13 py-1 text-left text-xl leading-tight hover:bg-press-black hover:text-paper-white focus-visible:bg-press-black focus-visible:text-paper-white focus-visible:outline-none"
+            className="block w-full rounded-full px-4 py-2 text-left text-base leading-tight font-medium hover:bg-lavender focus-visible:bg-carbon focus-visible:text-paper-white focus-visible:outline-none"
           >
             {idea.name}
           </button>

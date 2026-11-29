@@ -1,42 +1,170 @@
 @import "tailwindcss";
 
-/* Tokens from DESIGN.md (TOMO style reference). Flat, 0 radius, 1px black. */
+/*
+ * Tokens from DESIGN.md (Slush style reference): pastel paper canvas, 1px black hand-cut outlines,
+ * pill controls, soft 20-40px cards, a shared six-colour sticker palette, no shadows, no gradients.
+ */
 @theme {
-  --color-warm-linen: #eee2d4;
-  --color-press-black: #000000;
+  --color-carbon: #000000;
   --color-paper-white: #ffffff;
-  --color-tape-gray: #efefef;
-  --color-tomo-red: #ff6347;
+  --color-sky-wash: #dceeff;
+  --color-concrete-gray: #cccccc;
+  --color-soft-mist: #e9e9e9;
+  --color-electric-blue: #4da2ff;
+  --color-mint-pop: #55db9c;
+  --color-lavender: #e9ccff;
+  --color-ember: #fb4903;
+  --color-sunburst: #ffd731;
+  --color-voltage-violet: #5c4ade;
 
-  /* Recife substitute is DM Serif Display, loaded via next/font in layout. */
-  --font-display: var(--font-dm-serif), "Playfair Display", Georgia, serif;
-  --font-times: "Times New Roman", Times, serif;
+  /* Lateral substitute: Bowlby One. Aeonik Pro substitute: Figtree. Both via next/font in layout. */
+  --font-display: var(--font-bowlby), "Bowlby One", sans-serif;
+  --font-sans: var(--font-figtree), "Figtree", ui-sans-serif, system-ui, sans-serif;
 
-  --text-caption: 13px;
-  --text-caption--line-height: 1.2;
-  --text-body: 26px;
-  --text-body--line-height: 1.3;
-  --text-subheading: 32px;
-  --text-subheading--line-height: 1.3;
-  --text-display: 96px;
-  --text-display--line-height: 1;
-  --text-display--letter-spacing: -1.5px;
+  --text-caption: 12px;
+  --text-caption--line-height: 1.56;
+  --text-body-lg: 15px;
+  --text-body-lg--line-height: 1.39;
+  --text-subheading: 24px;
+  --text-subheading--line-height: 1.2;
+  --text-heading-sm: 30px;
+  --text-heading-sm--line-height: 1.1;
 
-  --spacing-6: 6px;
-  --spacing-13: 13px;
-  --spacing-75: 75px;
+  --radius-card: 20px;
+  --radius-body: 30px;
+  --radius-elevated: 40px;
+  --radius-pill: 1600px;
+
+  --ease-out-expo: cubic-bezier(0.16, 1, 0.3, 1);
 }
 
-/* Crumpled paper (Pexels). */
+html {
+  color-scheme: light;
+  accent-color: var(--color-carbon);
+}
+
 body {
-  background: var(--color-paper-white) url("/paper.jpg?v=2") center / cover fixed;
-  color: var(--color-press-black);
-  font-family: var(--font-display);
+  position: relative;
+  isolation: isolate;
+  background-color: var(--color-sky-wash);
+  color: var(--color-carbon);
+  font-family: var(--font-sans);
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  font-feature-settings: "tnum";
+  caret-color: var(--color-ember);
+  -webkit-font-smoothing: antialiased;
 }
 
-/* Instruments glide smoothly between places (exponential ease-out), and pop in when added. */
+/*
+ * The signature: one fat inflatable ribbon in Electric Blue sweeping behind the collage, built
+ * from flat tones (shade, body, highlight) with a little grain. Static, like a printed collage.
+ */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1440 900' preserveAspectRatio='xMidYMid slice'%3E%3Cdefs%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 .1 0'/%3E%3CfeComposite in2='SourceGraphic' operator='in'/%3E%3C/filter%3E%3Cpath id='r' d='M-160 760C120 640 260 900 520 780S760 380 980 420S1280 640 1380 380S1500 120 1620 60'/%3E%3C/defs%3E%3Cg fill='none' stroke-linecap='round'%3E%3Cuse href='%23r' stroke='%232f86ec' stroke-width='170' transform='translate(0 18)'/%3E%3Cuse href='%23r' stroke='%234da2ff' stroke-width='160'/%3E%3Cuse href='%23r' stroke='%2393c6ff' stroke-width='30' transform='translate(0 -48)'/%3E%3Cuse href='%23r' stroke='%23000' stroke-width='170' filter='url(%23g)'/%3E%3C/g%3E%3C/svg%3E")
+    center / cover no-repeat;
+}
+
+::selection {
+  background: var(--color-sunburst);
+  color: var(--color-carbon);
+}
+
+@layer base {
+  :focus-visible {
+    outline: 2px solid var(--color-carbon);
+    outline-offset: 3px;
+  }
+
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-carbon) transparent;
+  }
+}
+
+@layer components {
+  /* Outlined ghost pill: the default control. Filled black when on. */
+  .pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 36px;
+    padding: 8px 14px;
+    border: 1px solid var(--color-carbon);
+    border-radius: var(--radius-pill);
+    background: var(--color-paper-white);
+    color: var(--color-carbon);
+    font-family: var(--font-sans);
+    font-size: 13px;
+    font-weight: 700;
+    line-height: 1;
+    letter-spacing: 0.032em;
+    text-transform: uppercase;
+    white-space: nowrap;
+    transition:
+      background-color 160ms ease-out,
+      color 160ms ease-out,
+      transform 220ms var(--ease-out-expo);
+  }
+  .pill:hover {
+    background: var(--color-lavender);
+  }
+  /* Inflatable squish on press. */
+  .pill:active:not(:disabled) {
+    transform: scale(0.95);
+  }
+  .pill[aria-pressed="true"],
+  .pill[aria-selected="true"],
+  .pill-cta {
+    background: var(--color-carbon);
+    color: var(--color-paper-white);
+  }
+  .pill[aria-pressed="true"]:hover,
+  .pill[aria-selected="true"]:hover,
+  .pill-cta:hover {
+    background: #2b2b2b;
+  }
+  .pill:disabled {
+    cursor: not-allowed;
+    background: var(--color-soft-mist);
+    color: rgb(0 0 0 / 0.62);
+  }
+
+  /* Text fields and selects: white pills with the same hand-cut outline. */
+  .field {
+    border: 1px solid var(--color-carbon);
+    border-radius: var(--radius-pill);
+    background: var(--color-paper-white);
+    color: var(--color-carbon);
+  }
+  .field::placeholder {
+    color: rgb(0 0 0 / 0.58);
+  }
+
+  /* Small status sticker. */
+  .sticker {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px 10px;
+    border: 1px solid var(--color-carbon);
+    border-radius: var(--radius-pill);
+    font-size: 12px;
+    font-weight: 700;
+    line-height: 1.2;
+    letter-spacing: 0.032em;
+    text-transform: uppercase;
+  }
+}
+
+/* Instruments glide smoothly between places (exponential ease-out), and pop in like inflating. */
 .instrument {
-  transition: transform 850ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 850ms var(--ease-out-expo);
   will-change: transform;
 }
 
@@ -52,36 +180,30 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .instrument {
+  .instrument,
+  .pill {
     transition: none;
   }
   .instrument-enter {
     animation: none;
   }
+  .pill:active:not(:disabled) {
+    transform: none;
+  }
 }
 
-::selection {
-  background: var(--color-press-black);
-  color: var(--color-paper-white);
-}
-
-/* The add bar sits on a sheet of the same paper. */
-.paper {
-  background: var(--color-paper-white) url("/paper.jpg?v=2") center / cover;
-}
-
-/* Spotlight-style add bar: the studio fades back, the bar drops in. */
+/* Spotlight-style add bar: the studio washes back to pale blue, the bar drops in. */
 .spotlight::backdrop {
-  background: rgb(255 255 255 / 0.55);
+  background: rgb(220 238 255 / 0.72);
   backdrop-filter: blur(6px);
 }
 
 .spotlight[open] {
-  animation: spotlight-in 220ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: spotlight-in 240ms var(--ease-out-expo);
 }
 
 .spotlight[open]::backdrop {
-  animation: spotlight-fade 220ms ease-out;
+  animation: spotlight-fade 240ms ease-out;
 }
 
 @keyframes spotlight-in {
@@ -106,7 +228,7 @@ body {
 
 /* The tempo ruler glides to each new value. */
 .tempo-ruler {
-  transition: transform 140ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 140ms var(--ease-out-expo);
 }
 
 /* Drawn instruments: parts that can be played react to being struck (as on main). */
@@ -122,12 +244,13 @@ body {
   pointer-events: all;
   stroke-width: 10;
 }
+/* A hovered part: a Sunburst sticker fill with a black hand-cut outline. */
 .stage g[data-part]:hover path,
 .stage g[data-key]:hover path,
 .stage g[data-key].hovered path {
-  fill: color-mix(in srgb, var(--color-tomo-red) 45%, white) !important;
-  stroke: var(--color-tomo-red) !important;
-  stroke-width: 3;
+  fill: var(--color-sunburst) !important;
+  stroke: var(--color-carbon) !important;
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 /* Side instruments rest on their photo, then reveal their playable drawing while hovered. */
@@ -137,16 +260,16 @@ body {
 .instrument:not([data-hero]):hover .photo-reference {
   opacity: 0 !important;
 }
-/* A struck or held part: a red copy drawn above the drawing. */
+/* A struck or held part: an Ember sticker copy, outlined in black, drawn above the drawing. */
 .stage .lit path {
-  fill: var(--color-tomo-red);
-  stroke: var(--color-tomo-red);
-  stroke-width: 3;
+  fill: var(--color-ember);
+  stroke: var(--color-carbon);
+  stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
 .stage .next path {
-  fill: var(--color-tomo-red);
-  stroke: var(--color-press-black);
+  fill: var(--color-lavender);
+  stroke: var(--color-carbon);
   stroke-width: 2;
   vector-effect: non-scaling-stroke;
 }
@@ -162,20 +285,20 @@ body {
 }
 .stage .ring {
   fill: none;
-  stroke: var(--color-press-black);
-  stroke-width: 2;
+  stroke: var(--color-voltage-violet);
+  stroke-width: 3;
   vector-effect: non-scaling-stroke;
   transform-box: fill-box;
   transform-origin: center;
-  animation: ring 700ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: ring 700ms var(--ease-out-expo) forwards;
 }
 .stage .note {
-  fill: var(--color-press-black);
+  fill: var(--color-carbon);
   paint-order: stroke;
   stroke: var(--color-paper-white);
   stroke-width: 4;
   vector-effect: non-scaling-stroke;
-  animation: note 800ms cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  animation: note 800ms var(--ease-out-expo) forwards;
 }
 @keyframes ring {
   from { transform: scale(0.3); opacity: 1; }
