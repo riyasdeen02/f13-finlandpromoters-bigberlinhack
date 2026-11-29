@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { BEATS, LOOP_BEATS, SONGS, type Pick, type Role, type Track, guessRole, resolvePick } from "@/lib/music/library";
-import { harmonise } from "@/lib/music/harmony";
+import { type Key, findKey, harmonise, keyFromName } from "@/lib/music/harmony";
 import { ftom, noteName } from "@/lib/music/notes";
 import { detectPitch } from "@/lib/music/pitch";
 import { beatboxToTrack, humToTrack } from "@/lib/music/take";
@@ -63,6 +63,8 @@ interface BandTrack {
   rhythmPreset: string;
   /** A melody found by song search, played by the melody instruments (harmony is written from it). */
   melody?: Track;
+  /** The key the track is in, from song search; otherwise worked out from its melody. */
+  key?: Key;
   /** Where the notes came from. */
   sources?: { title: string; url: string }[];
 }
@@ -266,13 +268,15 @@ export default function Studio() {
   const hummed = items.map((item) => (roleOf(item) === "melody" ? ownTake(item.id, "melody") : undefined)).find(Boolean);
   // The tune the band is built around: a hummed one, or the one a song search found.
   const tune = hummed ?? activeTrack?.melody;
-  const harmony = useMemo(() => (tune ? harmonise(tune) : null), [tune]);
+  // The key the track is in: the song's own, or the one its tune is in. Every harmony uses it.
+  const trackKey = activeTrack?.key ?? (tune?.notes.length ? findKey(tune.notes) : null);
+  const harmony = useMemo(() => (tune ? harmonise(tune, trackKey) : null), [tune, trackKey]);
   const partFor = (id: string, role: Role): { track: Track; source: "take" | "harmony" | "song" } => {
     // The harmony instrument: in key with the band's tune, or with its own melody when there is none.
     if (role === "melody" && harmonyId === id) {
       const own = harmony ?? (() => {
         const melody = ownTake(id, "melody") ?? activeTrack?.melody ?? resolvePick(pickForRole("melody"), "melody");
-        return melody.notes.length ? harmonise(melody) : null;
+        return melody.notes.length ? harmonise(melody, trackKey) : null;
       })();
       if (own) return { track: own, source: "harmony" };
     }
@@ -285,8 +289,7 @@ export default function Studio() {
     const role = roleOf(item);
     return {
       id: item.id,
-      // The harmony plays low, as the band's bass voice.
-      role: harmonyId === item.id && role === "melody" ? ("bass" as Role) : role,
+      role,
       track: partFor(item.id, role).track,
       muted: !!muted[item.id],
       // The object's own sound, once it has loaded; the player's synth stands in until then.
@@ -520,7 +523,7 @@ export default function Studio() {
       const id = newId();
       setTracks((all) => [
         ...all,
-        { id, name: found.name, pick: null, bpm: found.bpm, rhythmPreset: found.beat ?? "", melody: found.melody, sources: found.sources },
+        { id, name: found.name, pick: null, bpm: found.bpm, rhythmPreset: found.beat ?? "", melody: found.melody, key: keyFromName(found.key) ?? undefined, sources: found.sources },
       ]);
       setActiveTrackId(id);
       setBpm(found.bpm);

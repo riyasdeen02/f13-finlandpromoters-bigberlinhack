@@ -10,6 +10,8 @@ export interface FoundSong {
   /** A genre groove from the library that suits the song. */
   beat: string;
   melody: Track;
+  /** The key the melody is written in, like "D minor", when Gemini gave one. */
+  key?: string;
   sources: { title: string; url: string }[];
 }
 
@@ -69,7 +71,7 @@ export async function POST(req: Request) {
   const sources = pages
     .map((p, i) => `--- Page ${i + 1}: ${p.title} (${p.url})\n${p.content}`)
     .join("\n\n");
-  type Answer = { name?: string; bpm?: number; beat?: string; notes?: unknown[]; found?: boolean };
+  type Answer = { name?: string; bpm?: number; beat?: string; key?: string; notes?: unknown[]; found?: boolean };
   const ask = (reference: string, model?: string) =>
     askJson<Answer>(
       `Someone asked a loop-based music toy for the song: "${query}".
@@ -86,10 +88,11 @@ ${
 - Get the rhythm right as well as the pitches: that is what makes a tune recognisable.
 - "bpm": the song's real tempo, between 60 and 180.
 - "beat": the groove that suits it best, one of: ${BEATS.map((b) => `"${b.id}" (${b.name})`).join(", ")}.
+- "key": the key of the melody exactly as you wrote it here, like "D minor" or "Eb major".
 - "name": the song's proper title and artist, short.
 - "found": false if you do not know this song and the pages did not help.
 
-Reply as JSON: {"name": string, "bpm": number, "beat": string, "found": boolean, "notes": [[number or null, number], ...]}`,
+Reply as JSON: {"name": string, "bpm": number, "beat": string, "key": string, "found": boolean, "notes": [[number or null, number], ...]}`,
       undefined,
       model,
     );
@@ -118,6 +121,7 @@ Reply as JSON: {"name": string, "bpm": number, "beat": string, "found": boolean,
     bpm: Math.min(180, Math.max(60, Math.round(Number(answer.bpm) || 110))),
     beat: BEATS.some((b) => b.id === answer.beat) ? String(answer.beat) : BEATS[0].id,
     melody: { kind: "melody", notes },
+    key: typeof answer.key === "string" ? answer.key.slice(0, 20) : undefined,
     sources: pages.map((p) => ({ title: p.title, url: p.url })).filter((p) => p.url),
   };
   await cacheWrite("songs", file, JSON.stringify(song));

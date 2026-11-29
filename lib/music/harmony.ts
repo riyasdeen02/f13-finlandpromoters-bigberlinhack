@@ -16,7 +16,25 @@ const MINOR_CHORDS: [number, boolean, number][] = [[0, true, 1], [5, true, 0.7],
 
 const pc = (n: number) => ((n % 12) + 12) % 12;
 
-function findKey(notes: TrackNote[]): { tonic: number; minor: boolean } {
+/** A key: its home note as a pitch class (0 = C) and whether it is minor. */
+export interface Key {
+  tonic: number;
+  minor: boolean;
+}
+
+const NAMES: Record<string, number> = { c: 0, d: 2, e: 4, f: 5, g: 7, a: 9, b: 11 };
+
+/** "D minor", "F# major", "Bb", "Am" as a key; null when it cannot be read. */
+export function keyFromName(name: string | undefined): Key | null {
+  const m = /^\s*([A-Ga-g])\s*([#♯b♭]?)\s*(m(?:in(?:or)?)?|maj(?:or)?)?\b/i.exec(name ?? "");
+  if (!m) return null;
+  const shift = m[2] === "#" || m[2] === "♯" ? 1 : m[2] === "b" || m[2] === "♭" ? -1 : 0;
+  const minor = !!m[3] && /^m(in|$)/i.test(m[3]) && !/^maj/i.test(m[3]);
+  return { tonic: (((NAMES[m[1].toLowerCase()] + shift) % 12) + 12) % 12, minor };
+}
+
+/** The key a melody is in, from its notes (Krumhansl's key profiles). */
+export function findKey(notes: TrackNote[]): Key {
   const weight = new Array(12).fill(0);
   for (const n of notes) weight[pc(n.pitch)] += n.len;
   // Where the tune comes to rest says a lot about its home note.
@@ -39,22 +57,51 @@ function findKey(notes: TrackNote[]): { tonic: number; minor: boolean } {
   return best;
 }
 
-/** A bass note for a pitch class, kept in the octave and a half above low E. */
-const low = (pitchClass: number) => (pitchClass >= 4 ? 36 + pitchClass : 48 + pitchClass);
-
 /** Chords change every two beats, as they do in most simple songs. */
 const SPAN = 2;
 
-export function harmonise(melody: Track): Track {
+/**
+ * A triad voiced around middle C. With a previous chord, the inversion that moves the voices
+ * least is chosen, so the harmony glides instead of jumping; the first chord is in root position.
+ */
+function voice(root: number, minor: boolean, previous: number[] | null): number[] {
+  const tones = [root, pc(root + (minor ? 3 : 4)), pc(root + 7)];
+  const stack = (order: number[], base: number) => {
+    const out = [base];
+    for (const t of order.slice(1)) {
+      let n = out[out.length - 1] + 1;
+      while (pc(n) !== t) n++;
+      out.push(n);
+    }
+    return out;
+  };
+  const options: number[][] = [];
+  for (let inversion = 0; inversion < 3; inversion++) {
+    const order = [...tones.slice(inversion), ...tones.slice(0, inversion)];
+    for (let base = 52; base <= 64; base++) if (pc(base) === order[0]) options.push(stack(order, base));
+  }
+  if (!previous) {
+    return options.filter((o) => pc(o[0]) === root).sort((a, b) => Math.abs(a[0] - 57) - Math.abs(b[0] - 57))[0];
+  }
+  const moves = (o: number[]) => o.reduce((sum, n, k) => sum + Math.abs(n - previous[k]), 0);
+  return options.sort((a, b) => moves(a) - moves(b))[0];
+}
+
+/**
+ * Write a harmony for a melody: in the given key (the track's), or the key the melody is in;
+ * the chord of the key that fits each two beats best, played as a full triad.
+ */
+export function harmonise(melody: Track, known?: Key | null): Track {
   const notes = melody.notes.filter((n) => melody.kind === "melody" && n.len > 0);
   if (notes.length === 0) return { kind: "melody", notes: [] };
-  const { tonic, minor } = findKey(notes);
+  const { tonic, minor } = known ?? findKey(notes);
   const chords = minor ? MINOR_CHORDS : MAJOR_CHORDS;
   const spans = (LOOP_BARS * 4) / SPAN;
   const lastSung = Math.max(...notes.map((n) => n.beat));
 
   const out: TrackNote[] = [];
   let previous = 0;
+  let voicing: number[] | null = null;
   for (let i = 0; i < spans; i++) {
     const from = i * SPAN;
     const here = notes.filter((n) => n.beat < from + SPAN && n.beat + n.len > from);
@@ -84,9 +131,9 @@ export function harmonise(melody: Track): Track {
       });
     }
     previous = choice;
-    const root = pc(tonic + chords[choice][0]);
-    // The root, then a quick fifth leading into the next chord.
-    out.push({ beat: from, len: 1.5, pitch: low(root) }, { beat: from + 1.5, len: 0.5, pitch: low(pc(root + 7)) });
+    const [step, isMinor] = chords[choice];
+    voicing = voice(pc(tonic + step), isMinor, voicing);
+    for (const pitch of voicing) out.push({ beat: from, len: SPAN - 0.1, pitch });
   }
   return { kind: "melody", notes: out };
 }
