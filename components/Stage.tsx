@@ -32,7 +32,7 @@ const STATUS_TEXT: Record<Instrument["status"], string> = {
  * The drawing as live SVG, like the main branch: its parts stay real elements that can be styled
  * and struck. The photo sits exactly over it, hidden, ready to fade in as the instrument plays.
  */
-function Drawing({ svg, photo, onPlayable }: { svg: string; photo?: string; onPlayable?: (el: SVGSVGElement) => void }) {
+function Drawing({ svg, photo, isHero, onPlayable }: { svg: string; photo?: string; isHero: boolean; onPlayable?: (el: SVGSVGElement) => void }) {
   const [view, setView] = useState("0 0 1 1");
   const playable = useRef(onPlayable);
   useEffect(() => {
@@ -46,13 +46,12 @@ function Drawing({ svg, photo, onPlayable }: { svg: string; photo?: string; onPl
     <div data-vibrate className="relative size-full">
       <SvgView
         svg={svg}
-        className="stage absolute inset-0 p-[5%] mix-blend-multiply"
+        className={`stage absolute inset-0 p-[5%] mix-blend-multiply ${photo && !isHero ? "under-photo" : ""}`}
         onReady={onReady}
       />
       {photo && (
         <svg viewBox={view} aria-hidden className="photo-reference pointer-events-none absolute inset-0 size-full p-[5%] mix-blend-multiply transition-opacity">
-          {/* Every instrument shows its drawing; the photo stays hidden, lined up underneath. */}
-          <image href={photo} width="100%" height="100%" preserveAspectRatio="none" style={{ opacity: 0 }} />
+          <image href={photo} width="100%" height="100%" preserveAspectRatio="none" style={{ opacity: isHero ? 0 : 1 }} />
         </svg>
       )}
     </div>
@@ -60,8 +59,8 @@ function Drawing({ svg, photo, onPlayable }: { svg: string; photo?: string; onPl
 }
 
 /** What fills an instrument's square: the drawing, or a stand-in while it is made. */
-function Face({ item, onPlayable }: { item: Instrument; onPlayable?: (el: SVGSVGElement) => void }) {
-  if (item.svg) return <Drawing svg={item.svg} photo={item.photo} onPlayable={onPlayable} />;
+function Face({ item, isHero, onPlayable }: { item: Instrument; isHero: boolean; onPlayable?: (el: SVGSVGElement) => void }) {
+  if (item.svg) return <Drawing svg={item.svg} photo={item.photo} isHero={isHero} onPlayable={onPlayable} />;
   return (
     <div className="relative flex size-full items-center justify-center overflow-hidden rounded-[32px] border border-carbon bg-paper-white">
       {item.snapshot && (
@@ -162,7 +161,7 @@ export function Stage({
                   aria-label={item.name || "Instrument"}
                   className="block size-full cursor-pointer rounded-[32px] focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-carbon"
                 >
-                  <Face item={item} onPlayable={onDrawing && ((el) => onDrawing(item.id, el))} />
+                  <Face item={item} isHero={isHero} onPlayable={onDrawing && ((el) => onDrawing(item.id, el))} />
                 </button>
               </div>
             </div>
