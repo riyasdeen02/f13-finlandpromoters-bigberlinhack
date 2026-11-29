@@ -15,6 +15,12 @@ export interface Made {
 
 /** How many drawings to ask for. The same words can come back rich or poor in parts. */
 const TRIES = 5;
+
+/** Instruments played on their strings. Their drawings must have the strings as separate parts. */
+const STRINGED =
+  /\b(guitar|violin|viola|cello|double bass|bass guitar|ukulele|banjo|mandolin|harp|lute|sitar|zither|lyre|koto|balalaika|bouzouki|dulcimer|fiddle)\b/i;
+const STRING_PART = /\bstrings?\b/i;
+const FRET_PART = /\bfrets?\b/i;
 const PINS = path.join(process.cwd(), "data", "instruments");
 const slug = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
 
@@ -23,11 +29,19 @@ const slug = (name: string) => name.trim().toLowerCase().replace(/[^a-z0-9]+/g, 
  * played on its strings, not its frets. After that, how many separate pieces the melody part
  * has (a harp drawn as one "strings" shape cannot play a tune) and how many other parts play.
  */
-export function score(design: Designed, counts: Map<string, number>): number {
+export function score(design: Designed, counts: Map<string, number>, object = ""): number {
   const melody = design.voices.find((v) => v.kind === "pitched");
   const keys = melody ? (counts.get(melody.part) ?? 0) : 0;
   const hits = design.voices.filter((v) => v.kind === "hit").length;
-  return (design.quality ?? 3) * 10 + Math.min(keys, 16) * 2 + hits * 2 - (keys <= 1 ? 12 : 0);
+  let points = (design.quality ?? 3) * 10 + Math.min(keys, 16) * 2 + hits * 2 - (keys <= 1 ? 12 : 0);
+  // Gemini's rating is not enough on its own: it has rated a guitar played on its frets 5 of 5.
+  // Frets are never what you play, and when the strings are drawn they must be the melody.
+  const hasStrings = [...counts.keys()].some((name) => STRING_PART.test(name));
+  if (melody && FRET_PART.test(melody.part)) points -= 40;
+  if (hasStrings && !(melody && STRING_PART.test(melody.part))) points -= 40;
+  // A string instrument drawn without its strings loses to any drawing of it that has them.
+  if (STRINGED.test(object) && !hasStrings) points -= 30;
+  return points;
 }
 
 /**
@@ -37,9 +51,19 @@ export function score(design: Designed, counts: Map<string, number>): number {
  * object is drawn several times and the most playable drawing is kept, then remembered, so the
  * same object is the same instrument from then on.
  */
+/**
+ * What to ask Espresso for. A string instrument is asked to draw every string as its own part,
+ * since the strings are what people play and Espresso often leaves them out or merges them.
+ */
+function drawRequest(name: string, image?: string): string {
+  if (!name || !STRINGED.test(name)) return name;
+  const words = image ? name : `${name}, front view`;
+  return `${words}, with each of its strings drawn as its own separate part`;
+}
+
 export async function makeInstrument(name: string, image?: string): Promise<Made> {
   const samples = soundsAvailable();
-  const key = `${hashOf(["v2", name.toLowerCase(), image ?? ""])}.json`;
+  const key = `${hashOf(["v3", name.toLowerCase(), image ?? ""])}.json`;
 
   if (!image) {
     const pinned = await readFile(path.join(PINS, `${slug(name)}.json`), "utf8").catch(() => null);
@@ -61,7 +85,7 @@ export async function makeInstrument(name: string, image?: string): Promise<Made
   // object is drawn once: it is that exact thing.
   const tries = image ? 1 : TRIES;
   const drawings = await Promise.allSettled(
-    Array.from({ length: tries }, (_, i) => draw({ request: name, image, photo: i === 0, fresh: i > 0 })),
+    Array.from({ length: tries }, (_, i) => draw({ request: drawRequest(name, image), image, photo: i === 0, fresh: i > 0 })),
   );
   const good = drawings.flatMap((d) => (d.status === "fulfilled" ? [d.value] : []));
   if (good.length === 0) throw (drawings[0] as PromiseRejectedResult).reason;
@@ -73,7 +97,7 @@ export async function makeInstrument(name: string, image?: string): Promise<Made
     const parts = countParts(drawing.svg);
     if (parts.length === 0) continue;
     const design = await designFor(name || "the object in the photo", parts);
-    const points = score(design, new Map(parts.map((p) => [p.name, p.count])));
+    const points = score(design, new Map(parts.map((p) => [p.name, p.count])), name);
     if (!best || points > best.points) {
       // The photo lies over any drawing with the same shapes, whichever request it came with.
       const photo = withPhoto && pieces(withPhoto.svg) === pieces(drawing.svg) ? withPhoto.photo?.dataUrl : drawing.photo?.dataUrl;

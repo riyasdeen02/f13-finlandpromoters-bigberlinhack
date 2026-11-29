@@ -21,7 +21,7 @@ export function countParts(svg: string): PartCount[] {
 
 /** Which parts of an object can be played, how they sound, move and are tuned. Cached. */
 export async function designFor(object: string, parts: PartCount[]): Promise<Designed> {
-  const name = `${hashOf(["rated", object, parts])}.json`;
+  const name = `${hashOf(["rated-strings", object, parts])}.json`;
   const hit = await cacheRead("design", name);
   if (hit) return JSON.parse(hit.toString());
   const design = (await fromGemini(object, parts)) ?? fallback(object, parts);
@@ -46,6 +46,7 @@ For each chosen part give:
 - tuning: ONLY for the pitched part of a real musical instrument whose notes you know: the MIDI notes its pieces really play, lowest first, one per piece (count = the part's count). A six-string guitar: [40,45,50,55,59,64]. A violin: [55,62,69,76]. A ukulele: [55,60,64,69]. Piano keys, xylophone bars, harp strings, kalimba tines and pan pipes: a rising scale from a sensible low note. Leave tuning out for everything else.
 
 Exactly one part must be "pitched". Pick the one with the clearest ringing or singing tone; if the object is a real instrument, pick its note-making part (keys, strings, bars, pipes) and prefer a part that appears many times.
+On a string instrument (guitar, violin, harp, ukulele and the like) the strings are always the pitched part. Frets, pegs, tuning keys, the neck and the body are never the note-making part; if the strings are not in the list, quality is 1.
 Also give "quality", 1 to 5: how well this list of parts lets the object be played the way it really is. 5: the pitched part is the real note-making part and there are several of it (the strings of a guitar, the keys of a piano, the bars of a xylophone). 3: a reasonable stand-in. 1: the real note-making part is missing or drawn as a single piece, so a tune cannot be played on it.
 Also give "tagline": a dry, playful line of at most 7 words about playing this object, with no exclamation mark.
 
