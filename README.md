@@ -2,6 +2,8 @@
 
 Name any object. F13's Espresso model draws it as vector art in named parts, Gemini decides which parts are playable and what they sound like, ElevenLabs makes those sounds, and the drawing becomes an instrument.
 
+**Live demo:** https://f13-finlandpromoters-bigberlinh-ver.vercel.app/
+
 Built for the Big Berlin Hack. Next.js 16, TypeScript, Tailwind 4.
 
 ## The four tabs
